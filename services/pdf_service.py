@@ -5,7 +5,7 @@ from werkzeug.exceptions import BadRequest
 
 from services.customs_layout import (amount, cells, clean_text, printed_date, shipment_table, trendlink,
                                      visual_rows, words)
-from services.jobs import DATES, NUMBERS, number
+from services.jobs import DATES, NUMBERS
 
 LABELS = {
     'jobCode': r'Job ID|เลขที่งาน', 'day': r'Job received|วันที่รับงาน',

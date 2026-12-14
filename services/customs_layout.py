@@ -1,6 +1,5 @@
 """Coordinate readers for customs forms and shipment tables."""
 import re
-from collections import defaultdict
 
 from services.jobs import iso_date, number
 
