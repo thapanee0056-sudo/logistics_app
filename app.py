@@ -19,15 +19,17 @@ from services.demo_seed import DEMO_APPLICATION_ID, DEMO_PATH, canonical_name, d
 from services.imports import analyze, demo_marker, stage
 from services.jobs import (DATES, DOCUMENT_TYPES, FIELDS, GROUPS, NUMBERS, display_job,
                            iso_date, job_row, number, read_upload, store_document, validate, write_job)
-from services.queries import KPI_LABELS, fetch_page, options, summary
+from services.queries import KPI_LABELS, fetch_page, options, query, summary
 from services.report_service import binary_report, details
+from services.transport import MASTER_FIELDS, STATES, master, save_master
 
 OPERATIONS = {
     'Transport': (
         [('shipment','Shipment'),('delivery','D/O'),('invoice','Invoice'),('route','Route'),('carrier','Carrier'),
          ('driver','Driver'),('plate','License Plate'),('origin','Pickup Location'),('destination','Delivery Location'),
-         ('deliveryDay','Delivery Date'),('due','Bill Return Due Date'),('documentTerms','Document Requirements'),
-         ('owner','Responsible Person')],
+         ('productType','Cargo'),('quantity','Quantity'),('weight','Weight (kg)'),
+         ('pickupDay','Pickup Date'),('deliveryDay','Delivery Date'),('due','Bill Return Due Date'),
+         ('documentTerms','Document Requirements'),('owner','Responsible Person')],
         ['ตรวจสอบรายละเอียดงาน','ประสานงานรถขนส่ง','ติดตามการจัดส่ง','ตรวจสอบการคืนเอกสาร'],
         ['Verify job details','Coordinate the carrier','Track delivery','Confirm document return']),
     'Import': (
@@ -68,7 +70,10 @@ def operations_message(job, language):
     if prepared.get('packages') not in (None,'') and prepared.get('packageUnit'):
         prepared['packages'] = f"{prepared['packages']} {prepared['packageUnit']}"
     fields = [('jobCode','Job ID'),('customer','Customer'),*pairs,('note','Remarks')]
-    lines = [f'{service.upper()} JOB — OPERATIONS','']
+    title = 'ใบสั่งงานขนส่ง / Transport Job Order' if service == 'Transport' and thai else f'{service.upper()} JOB — OPERATIONS'
+    if service == 'Transport' and job.get('operations_owner'):
+        prepared['owner'] = job['operations_owner']
+    lines = [title,'']
     for key, english in fields:
         value = prepared.get(key)
         label = labels.get(key,english) if thai else english
@@ -99,6 +104,11 @@ def create_app(database_path=None, demo_database_path=None):
         with connection(demo) as c:
             return (c.execute('PRAGMA application_id').fetchone()[0] == DEMO_APPLICATION_ID
                     and c.execute('PRAGMA user_version').fetchone()[0] == 2)
+
+    transport_schema = (ROOT / 'migrations' / '003_transport.sql').read_text(encoding='utf-8')
+    for database in (path, demo) if demo_available() else (path,):
+        with connection(database) as c:
+            c.execute(transport_schema)
 
     def db(write=False):
         if g.dataset == 'demo' and not demo_available():
@@ -173,7 +183,20 @@ def create_app(database_path=None, demo_database_path=None):
     def config():
         return jsonify(groups=GROUPS, dates=sorted(DATES), numbers=sorted(NUMBERS),
                        documentTypes=DOCUMENT_TYPES, billLabels=KPI_LABELS, taskStates=TASK_STATES,
-                       dataset=g.dataset)
+                       dataset=g.dataset, transportStates=STATES, transportMaster=MASTER_FIELDS)
+
+    @app.get('/api/transport/master')
+    def transport_master():
+        kind = request.args.get('kind')
+        with db() as c:
+            return jsonify(master(c, kind, g.dataset == 'demo') if kind else {
+                name: master(c, name, g.dataset == 'demo') for name in MASTER_FIELDS})
+
+    @app.put('/api/transport/master/<kind>')
+    def update_transport_master(kind):
+        with db(write=True) as c:
+            save_master(c, kind, payload())
+        return jsonify(ok=True)
 
     @app.get('/api/options')
     def filter_values():
@@ -202,10 +225,23 @@ def create_app(database_path=None, demo_database_path=None):
             data = display_job(row['data'],job_id)
             legacy = {key:value for key,value in json.loads(row['data']).items()
                       if key not in FIELDS | {'id','service','items','checks','source','rawText','rawSource','source_items'}}
-            events = [dict(event) for event in c.execute(
-                'SELECT action,at FROM job_activity WHERE job_id=? ORDER BY event_id DESC LIMIT 30',(job_id,))]
+            events = [dict(event) for event in c.execute("""SELECT action,at,
+                CASE WHEN action IN ('transport_status','transport_assignment') THEN json(previous) END detail
+                FROM job_activity WHERE job_id=? ORDER BY event_id DESC LIMIT 30""", (job_id,))]
+            for event in events:
+                if event['detail']:
+                    event['detail'] = json.loads(event['detail'])
+            bill = None
+            if data['service'] == 'Transport':
+                c.create_function('num', 1, number, deterministic=True)
+                cte, params = query({'scope': 'transport', 'archived': str(row['archived']),
+                                     'reference': request.args.get('reference')}, (job_id,))
+                result = dict(c.execute(cte + """SELECT transportStatus,bill_status,delay,overdue_days,
+                    :reference AS reference FROM selected""", params).fetchone())
+                data['transportStatus'] = result.pop('transportStatus')
+                bill = result
             return jsonify(data=data,legacy=legacy,revision=row['revision'],archived=bool(row['archived']),
-                           documents=docs(c,job_id),activity=events)
+                           documents=docs(c,job_id),activity=events,bill=bill)
 
     @app.post('/api/jobs')
     @app.put('/api/jobs/<path:job_id>')
@@ -231,10 +267,36 @@ def create_app(database_path=None, demo_database_path=None):
         if job_id and 'revision' not in input_data:
             raise BadRequest('กรุณาเปิดข้อมูลล่าสุดก่อนบันทึก')
         with db(write=True) as c:
+            if job_id is None and data.get('service') == 'Transport':
+                data['transportStatus'] = 'Pending'
             job_id = write_job(c,data,job_id,input_data.get('revision'))
             for name,category,content in files:
                 store_document(c,job_id,name,category,content)
             return jsonify(ok=True,id=job_id,revision=job_row(c,job_id)['revision'])
+
+    @app.put('/api/jobs/<path:job_id>/transport')
+    def update_transport(job_id):
+        data = payload()
+        state = data.get('status')
+        actor, note = data.get('actor', ''), data.get('note', '')
+        if (state not in STATES or not isinstance(actor, str) or not actor.strip() or len(actor) > 250
+                or not isinstance(note, str) or len(note) > 2000):
+            raise BadRequest('กรุณาระบุสถานะและชื่อผู้ดำเนินการ')
+        with db(write=True) as c:
+            row = job_row(c, job_id)
+            job = display_job(row['data'], job_id)
+            if job['service'] != 'Transport':
+                raise Conflict('งานนี้ไม่ใช่งานขนส่ง')
+            changes = {'transportStatus': state}
+            if state == 'Picked Up' and data.get('actual'):
+                changes.update(validate({'pickedUpDay': data['actual']}, strict=False))
+            if state == 'Delivered' and data.get('actual'):
+                changes.update(validate({'deliveredDay': data['actual']}, strict=False))
+            write_job(c, changes, job_id, data.get('revision'), action='transport_status')
+            c.execute('''UPDATE job_activity SET previous=? WHERE event_id=last_insert_rowid()''',
+                      (encode({'from': job.get('transportStatus'), 'to': state,
+                               'actor': actor.strip(), 'note': note.strip()}),))
+        return jsonify(ok=True)
 
     @app.delete('/api/jobs/<path:job_id>')
     @app.post('/api/jobs/<path:job_id>/restore')
@@ -282,9 +344,26 @@ def create_app(database_path=None, demo_database_path=None):
             saved = c.execute('SELECT sent_at,message,language FROM job_operations WHERE job_id=?',(job_id,)).fetchone()
             data = display_job(row['data'],job_id)
             handover = ({'owner':data.get('operations_owner'), 'status':data.get('operations_status'),
-                         'date':data.get('handover_date')} if data.get('operations_id') else None)
+                         'date':data.get('handover_date')} if data.get('operations_owner') or data.get('operations_id') else None)
             return jsonify(message=operations_message(data,language), handover=handover,
-                           sent=dict(saved) if saved else None)
+                           sent=dict(saved) if saved else None, service=data['service'],
+                           archived=bool(row['archived']), revision=row['revision'])
+
+    @app.put('/api/jobs/<path:job_id>/operations')
+    def assign_operation(job_id):
+        data = payload()
+        owner = data.get('owner')
+        if not isinstance(owner, str) or not owner.strip() or len(owner) > 250:
+            raise BadRequest('กรุณาระบุผู้รับผิดชอบ Operations')
+        with db(write=True) as c:
+            job = display_job(job_row(c, job_id)['data'], job_id)
+            if job['service'] != 'Transport':
+                raise Conflict('งานนี้ไม่ใช่งานขนส่ง')
+            write_job(c, {'operations_owner': owner.strip(), 'operations_status': 'Assigned'}, job_id,
+                      data.get('revision'), action='transport_assignment')
+            c.execute('UPDATE job_activity SET previous=? WHERE event_id=last_insert_rowid()',
+                      (encode({'from': job.get('operations_owner'), 'to': owner.strip()}),))
+        return jsonify(ok=True)
 
     @app.post('/api/jobs/<path:job_id>/operations')
     def confirm_operation(job_id):
@@ -429,7 +508,7 @@ def create_app(database_path=None, demo_database_path=None):
                                               if isinstance(item,dict) and item.get('description'))
                 options['assignments'] = [(key,labels.get(key,label)) for key,label in fields
                                           if key not in ('shipment','invoice')]
-                if job.get('operations_id'):
+                if job.get('operations_owner') or job.get('operations_id'):
                     options['assignments'] += [('operations_owner','ผู้รับงาน Operations'),
                                                ('operations_status','สถานะการส่งต่อ'),('handover_date','วันที่ส่งต่อ')]
                 options['actions'] = list(zip(thai,english))

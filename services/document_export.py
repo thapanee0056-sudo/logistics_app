@@ -143,11 +143,13 @@ def job_document(kind, job, dataset, *, assignments=(), actions=(), sent=None, s
 
 REPORT_COLUMNS = {
     'transport': [
-        ('งาน / Job',('Job ID','Job Date','Job Status')), ('เลขอ้างอิง / References',('Shipment','D/O','Invoice')),
+        ('งาน / Job',('Job ID','Job Date','Transport Status','Source Status','Priority')),
+        ('เลขอ้างอิง / References',('Shipment','D/O','Invoice')),
         ('ลูกค้า / เส้นทาง',('Customer','Route','Route Name','Destination')),
-        ('ผู้ขนส่ง / Carrier',('Carrier','Driver','Vehicle')),
+        ('ผู้ขนส่ง / Carrier',('Carrier','Driver','Vehicle','Scheduled Pickup','Scheduled Delivery')),
         ('คืนบิล / Returns',('Invoice Date','Due Date','Return Date')),
-        ('KPI / ค่าปรับ',('Delay (days)','Calculated KPI','Source KPI','Penalty (THB)')),
+        ('KPI / ค่าปรับ',('Delay (days)','Overdue (days)','Calculated KPI','Source KPI','Penalty (THB)')),
+        ('ค่าบริการ / THB',('Service Revenue (THB)','Service Cost (THB)','Gross Profit (THB)')),
     ],
     'sales': [
         ('งาน / Job',('Job ID','Job Date','Type','Job Status')),

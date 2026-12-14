@@ -51,6 +51,36 @@ function plot(id,labels,datasets,{type='bar',horizontal=false,stacked=false,mone
 function series(rows,color=palette[0]) {
   return [{data:rows.map(row=>row.value),backgroundColor:color,borderColor:color,borderRadius:4,maxBarThickness:38,tension:.28,pointRadius:3}];
 }
+export function transportCharts(host,stats) {
+  destroyCharts();
+  const charts=stats.charts;
+  const definitions=[
+    ['transport_daily','งานขนส่งรายวัน',{type:'line'}],
+    ['transport_monthly','งานขนส่งรายเดือน',{}],
+    ['transport_states','สถานะงานขนส่ง',{horizontal:true}],
+    ['bill_state','สถานะการคืนบิล',{horizontal:true}],
+    ['customers','10 ลูกค้าตามจำนวนเอกสาร',{horizontal:true}],
+    ['carriers','10 บริษัทขนส่งตามจำนวนเอกสาร',{horizontal:true}],
+    ['routes','10 เส้นทางตามจำนวนเอกสาร',{horizontal:true}],
+    ['carrier_kpi','อัตราคืนบิลตรงเวลาตามบริษัท (%)',{horizontal:true}],
+    ['carrier_penalty','ค่าปรับตามบริษัทขนส่ง (THB)',{horizontal:true,money:true}],
+    ['bill_rate','แนวโน้มอัตราคืนบิลตรงเวลา (%)',{type:'line'}],
+  ];
+  host.insertAdjacentHTML('beforeend','<div class="charts">'+
+    definitions.map(([key,title])=>chartFrame('transport-'+key,title)).join('')+
+    chartFrame('transport-money','รายได้ ต้นทุน และกำไรขั้นต้น (THB)')+'</div>');
+  for(const [key,,options] of definitions){
+    const rows=key==='bill_state'?Object.entries(ctx.config.billLabels).map(([state,label])=>({
+      label,value:stats.bills?stats[state]:null
+    })):charts[key];
+    plot('transport-'+key,rows.map(row=>row.label),series(rows),options);
+  }
+  const money=charts.transport_money;
+  const datasets=[['revenue','รายได้'],['cost','ต้นทุน'],['profit','กำไรขั้นต้น']].map(([key,label],i)=>({
+    ...series(money.map(row=>({value:row[key]})),palette[i])[0],label
+  }));
+  plot('transport-money',money.map(row=>row.label),datasets,{money:true,legend:true});
+}
 function render(stats) {
   destroyCharts();
   const chart=stats.charts;

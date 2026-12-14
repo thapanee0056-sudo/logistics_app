@@ -18,16 +18,23 @@ REPORT_DIMENSIONS = {
                       'shipment':'Shipment','declaration':'Declaration','hs':'HS Code','status':'Job Status'},
     'sales': {'customer':'Customer','service':'Service','status':'Job Status'},
 }
-FILTERS = ('customer', 'carrier', 'status', 'shipment', 'invoice', 'route', 'driver', 'plate',
+FILTERS = ('customer', 'carrier', 'status', 'transportStatus', 'shipment', 'invoice', 'route', 'driver', 'plate',
            'declaration', 'mode', 'incoterm')
 KEYS = set(FILTERS) | {'service', 'day', 'delivery', 'due', 'returned', 'originCountry', 'destinationCountry',
                          'jobCode', 'destination', 'origin', 'routeName', 'owner', 'kpi', 'taxCurrency', 'packageUnit',
-                         'invoiceDay'}
+                         'invoiceDay', 'pickupDay', 'deliveryDay', 'priority'}
 NUMS = ('price', 'cost', 'penalty', 'tax', 'customsValue', 'duty', 'vat', 'weight', 'packages', 'extra')
-SORT = KEYS | set(NUMS) | {'id', 'bill_status', 'delay', 'profit', 'progress'}
+SORT = KEYS | set(NUMS) | {'id', 'bill_status', 'delay', 'overdue_days', 'profit', 'progress'}
 
 
 def key(name):
+    if name == 'transportStatus':
+        return """CASE WHEN json_extract(j.data,'$.service')='Transport' THEN
+          coalesce(nullif(json_extract(j.data,'$.transportStatus'),''),
+            CASE WHEN nullif(json_extract(j.data,'$.jobCode'),'') IS NOT NULL THEN
+              CASE upper(trim(json_extract(j.data,'$.status')))
+                WHEN 'PENDING' THEN 'Pending' WHEN 'COMPLETED' THEN 'Completed'
+                WHEN 'CANCELLED' THEN 'Cancelled' END END) END"""
     return f"json_extract(j.data,'$.{name}')"
 
 
@@ -64,6 +71,12 @@ def query(args, job_ids=()):
             conditions.append(f"{key('day')}{op}:{name}")
     if params.get('from', '') > params.get('to', '9999-12-31'):
         raise BadRequest('วันเริ่มต้นต้องมาก่อนวันสิ้นสุด')
+    if args.get('plan_day'):
+        params['plan_day'] = iso_date(args['plan_day'])
+        if not params['plan_day']:
+            raise BadRequest('วันที่แผนไม่ถูกต้อง')
+        conditions.append(f"""date({key('pickupDay')})<=:plan_day
+            AND date(coalesce(nullif({key('deliveryDay')},''),{key('pickupDay')}))>=:plan_day""")
     params['reference'] = iso_date(args.get('reference') or date.today().isoformat())
     if not params['reference']:
         raise BadRequest('วันที่อ้างอิงไม่ถูกต้อง')
@@ -89,25 +102,33 @@ def query(args, job_ids=()):
         coalesce({key('routeName')},json_extract(j.data,'$.ชื่อRoute สายส่ง')) routeName,
         coalesce(nullif({key('invoiceDay')},''),substr(json_extract(j.data,'$.วันที่ Inv.'),1,10)) invoiceDay
       FROM jobs j WHERE {where}
+    ), bill_sources AS (
+      SELECT nullif(upper(trim({key('invoice')})),'') bill_id, {key('due')} due, {key('returned')} returned
+      FROM jobs j WHERE j.archived=:archived AND {key('service')}='Transport'
+      AND nullif(upper(trim({key('invoice')})),'') IN (SELECT bill_id FROM extracted)
     ), bill_dates AS (
       SELECT bill_id, min(date(due)) due_day, min(date(returned)) returned_day,
         max(date(due))<>min(date(due)) OR max(date(returned))<>min(date(returned))
         OR max(CASE WHEN (nullif(trim(due),'') IS NOT NULL AND date(due) IS NULL)
                      OR (nullif(trim(returned),'') IS NOT NULL AND date(returned) IS NULL)
                     THEN 1 ELSE 0 END)=1 AS conflicting
-      FROM extracted WHERE bill_id IS NOT NULL GROUP BY bill_id
+      FROM bill_sources GROUP BY bill_id
     ), classified_bills AS (
       SELECT bill_id,
         CASE WHEN due_day IS NULL OR conflicting THEN 'missing'
           WHEN returned_day<=:reference THEN CASE WHEN returned_day<=due_day THEN 'on_time' ELSE 'late' END
           WHEN due_day<:reference THEN 'overdue' ELSE 'waiting' END AS state,
         CASE WHEN NOT coalesce(conflicting,0) AND returned_day<=:reference AND due_day IS NOT NULL
-          THEN CAST(max(0,julianday(returned_day)-julianday(due_day)) AS INTEGER) END AS delay_days
+          THEN CAST(max(0,julianday(returned_day)-julianday(due_day)) AS INTEGER) END AS delay_days,
+        CASE WHEN NOT coalesce(conflicting,0) AND due_day<:reference
+          AND (returned_day IS NULL OR returned_day>:reference)
+          THEN CAST(julianday(:reference)-julianday(due_day) AS INTEGER) END AS overdue_days
       FROM bill_dates
     ), calculated AS (
       SELECT extracted.*,
         CASE WHEN service='Transport' THEN coalesce(classified_bills.state,'missing') END AS bill_status,
         classified_bills.delay_days AS delay,
+        classified_bills.overdue_days,
         CASE WHEN price IS NOT NULL AND cost IS NOT NULL THEN price-cost END AS profit,
         CASE WHEN price<>0 AND cost IS NOT NULL THEN (price-cost)*100.0/price END AS margin
       FROM extracted LEFT JOIN classified_bills ON classified_bills.bill_id=extracted.bill_id
@@ -153,7 +174,7 @@ def fetch_page(db, args):
       FROM selected"""
     rows = []
     for row in db.execute(cte + mode + order + ' LIMIT :limit OFFSET :offset', params):
-        item = {field: row[field] for field in (KEYS | set(NUMS) | {'id','bill_status','delay','profit','margin','progress'})}
+        item = {field: row[field] for field in (KEYS | set(NUMS) | {'id','bill_status','delay','overdue_days','profit','margin','progress'})}
         detail = display_job(row['data'], row['id'])
         item['jobCode'] = detail['jobCode']
         if item['progress'] is None and not db.execute(
@@ -211,6 +232,13 @@ def summary(db, args, charts=False, group_limit=25, job_ids=()):
       count(*) FILTER (WHERE upper(trim(status)) IN ('PENDING','OPEN','IN PROGRESS','ON HOLD','รอดำเนินการ','กำลังดำเนินการ')) open,
       count(*) FILTER (WHERE upper(trim(status)) IN ('CLOSE','CLOSED','COMPLETED','เสร็จสิ้น')) completed_jobs,
       count(DISTINCT bill_id) bills,
+      count(*) FILTER (WHERE service='Transport' AND (nullif(transportStatus,'') IS NOT NULL OR nullif(jobCode,'') IS NOT NULL)) transport_jobs,
+      count(*) FILTER (WHERE transportStatus='Pending') transport_pending,
+      count(*) FILTER (WHERE transportStatus='In Transit') transport_in_transit,
+      count(*) FILTER (WHERE transportStatus='Delivered') transport_delivered,
+      count(*) FILTER (WHERE transportStatus='Awaiting Documents') transport_awaiting_documents,
+      count(*) FILTER (WHERE transportStatus='Completed') transport_completed,
+      count(transportStatus) transport_known_states,
       count(*) FILTER (WHERE service='Transport' AND bill_id IS NULL) unidentified_bill_rows,
       count(*) FILTER (WHERE nullif(trim(status),'') IS NULL) unknown_status,
       count(DISTINCT nullif(customer,'')) customers,count(DISTINCT nullif(carrier,'')) carriers,
@@ -256,6 +284,32 @@ def summary(db, args, charts=False, group_limit=25, job_ids=()):
             'bills': ('label','status','value'),
             'financial': ('label','revenue','cost','profit'),
         }
+        if args.get('scope') == 'transport':
+            jobs = "(nullif(transportStatus,'') IS NOT NULL OR nullif(jobCode,'') IS NOT NULL)"
+            def job_series(length):
+                return f"""SELECT substr(day,1,{length}) label,count(*) value FROM selected
+                    WHERE {jobs} AND date(day) IS NOT NULL GROUP BY 1 ORDER BY 1"""
+            groups.update({
+                'transport_daily': job_series(10),
+                'transport_monthly': job_series(7),
+                'transport_states': """SELECT transportStatus label,count(*) value FROM selected
+                    WHERE nullif(transportStatus,'') IS NOT NULL GROUP BY 1 ORDER BY 2 DESC,1""",
+                'carrier_kpi': """SELECT carrier label,round(100.0 *
+                    count(DISTINCT bill_id) FILTER (WHERE bill_status='on_time') /
+                    nullif(count(DISTINCT bill_id) FILTER (WHERE bill_status IN ('on_time','late')),0),2) value
+                    FROM selected WHERE nullif(carrier,'') IS NOT NULL GROUP BY 1 HAVING value IS NOT NULL
+                    ORDER BY count(DISTINCT bill_id) DESC,1 LIMIT 10""",
+                'carrier_penalty': """SELECT carrier label,sum(penalty) value FROM selected
+                    WHERE nullif(carrier,'') IS NOT NULL GROUP BY 1 HAVING value IS NOT NULL ORDER BY 2 DESC,1 LIMIT 10""",
+                'transport_money': """SELECT substr(day,1,7) label,sum(price) revenue,sum(cost) cost,sum(profit) profit
+                    FROM selected WHERE date(day) IS NOT NULL AND (price IS NOT NULL OR cost IS NOT NULL)
+                    GROUP BY 1 ORDER BY 1""",
+                'bill_rate': """SELECT substr(first_day,1,7) label,
+                    round(100.0 * count(*) FILTER (WHERE bill_status='on_time') / count(*),2) value
+                    FROM selected_bills WHERE first_day IS NOT NULL AND bill_status IN ('on_time','late')
+                    GROUP BY 1 ORDER BY 1""",
+            })
+            fields['transport_money'] = fields['financial']
         chart_queries = []
         for name,sql in groups.items():
             pairs = ','.join(f"'{field}',{field}" for field in fields.get(name,('label','value')))

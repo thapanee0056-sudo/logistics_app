@@ -21,7 +21,11 @@ async function lookup(root,page) {
   await run();
 }
 function operationsUI(jobId,result) {
-  return '<div class="field-grid"><label>ภาษา<select data-language><option value="th">ไทย</option><option value="en">English</option></select></label></div>'+
+  const assignment=result.service==='Transport'&&!result.archived?
+    '<form class="subpanel" data-assignment><label class="control">ผู้รับผิดชอบ Operations<input name="owner" required maxlength="250" value="'+
+    html(result.handover?.owner||'')+'"></label><button type="submit" class="btn secondary space-top">'+
+    icon('check')+'บันทึกการมอบหมาย</button></form>':'';
+  return assignment+'<div class="field-grid"><label>ภาษา<select data-language><option value="th">ไทย</option><option value="en">English</option></select></label></div>'+
     '<div class="actions space-top">'+button('สร้างข้อความ','spark','data-generate')+
     button('คัดลอกข้อความ','copy','data-copy','primary')+
     button('ยืนยันการส่งงานแล้ว','check','data-sent')+'</div>'+
@@ -33,11 +37,20 @@ function operationsUI(jobId,result) {
     jobDocumentActions(jobId,'operations')+
     '<div class="actions space-top">'+anchor('เปิดหน้า Operations','send',linkTo('operations',jobId))+'</div>';
 }
-function bindOperations(host,id) {
+function bindOperations(host,id,result) {
   const url=jobUrl(id)+'/operations';
   let language='th';
   const dropdown=host.querySelector('[data-language]');
   const message=host.querySelector('[data-message]');
+  host.querySelector('[data-sent]').disabled=result.archived;
+  let revision=result.revision;
+  host.querySelector('[data-assignment]')?.addEventListener('submit',safe(async event=>{
+    event.preventDefault();
+    await api(url,{method:'PUT',body:{owner:event.currentTarget.elements.owner.value,revision}});
+    const data=await api(url+'?'+qs({language:dropdown.value}));
+    revision=data.revision;
+    toast('บันทึกการมอบหมายแล้ว');
+  }));
   const generate=safe(async()=>{
     if(!host.isConnected)return;
     const selected=dropdown.value;
@@ -64,7 +77,7 @@ function bindOperations(host,id) {
 export async function openOperations(id,copyNow=false) {
   const data=await api(jobUrl(id)+'/operations');
   const drawer=showDrawer('ข้อความสั่งงาน Operations',operationsUI(id,data));
-  bindOperations(drawer,id);
+  bindOperations(drawer,id,data);
   if(copyNow){
     try {await copy(data.message);toast('คัดลอกข้อความแล้ว');}
     catch(error){drawer.querySelector('[data-message]').select();toast(error.message,true);}
@@ -80,7 +93,7 @@ export async function operations(root,id) {
     anchor('เลือกงานอื่น','list',linkTo('operations'));
   const panel=root.querySelector('.panel');
   panel.querySelector('[data-sent]').disabled=job.archived;
-  bindOperations(panel,id);
+  bindOperations(panel,id,data);
 }
 export async function templatesEditor() {
   const source=await api('/api/sop/templates');

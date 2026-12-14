@@ -19,7 +19,12 @@ GROUPS = {
     'transport': {
         'delivery': 'D/O Number', 'route': 'Route Code', 'routeName': 'Route Name', 'carrier': 'บริษัทขนส่ง / สายส่ง',
         'origin': 'ต้นทาง', 'destination': 'ปลายทาง', 'plate': 'ทะเบียนรถ', 'driver': 'พนักงานขับรถ',
+        'driverCode': 'รหัสคนขับ',
         'productType': 'ประเภทสินค้า', 'quantity': 'จำนวนสินค้า', 'weight': 'น้ำหนัก (kg)',
+        'pickupAddress': 'ที่อยู่รับสินค้า', 'deliveryAddress': 'ที่อยู่ส่งสินค้า',
+        'vehicle_type': 'ประเภทรถ', 'driverPhone': 'เบอร์คนขับ', 'packages': 'จำนวนหีบห่อ',
+        'pickupDay': 'กำหนดรับสินค้า', 'pickedUpDay': 'วันที่รับสินค้าจริง',
+        'deliveredDay': 'วันที่ส่งสินค้าจริง', 'priority': 'ความเร่งด่วน',
         'deliveryDay': 'วันที่จัดส่ง', 'due': 'กำหนดคืนบิล', 'returned': 'วันที่รับบิล',
         'kpi': 'สถานะ KPI ต้นฉบับ', 'sourceDelay': 'จำนวนวันที่ล่าช้าต้นฉบับ', 'amount': 'มูลค่าเอกสาร',
         'penalty': 'ค่าปรับ', 'documentTerms': 'เงื่อนไขการคืนเอกสาร',
@@ -43,13 +48,14 @@ GROUPS = {
              'dutyAmount': 'Duty Amount', 'packages': 'Packages', 'weight': 'Weight (kg)', 'netWeight': 'Net Weight (kg)'},
 }
 FIELDS = set().union(*(group.keys() for key, group in GROUPS.items() if key != 'item'))
-DATES = {'day', 'deliveryDay', 'invoiceDay', 'due', 'returned', 'etd', 'eta', 'customsDay'}
+DATES = {'day', 'deliveryDay', 'invoiceDay', 'due', 'returned', 'etd', 'eta', 'customsDay',
+         'pickupDay', 'pickedUpDay', 'deliveredDay'}
 NUMBERS = set('quantity weight sourceDelay amount penalty packages netWeight cbm exchangeRate goodsValue freight insurance customsValue duty vat otherTax tax cost price extra'.split())
 ITEM_NUMBERS = {'quantity', 'unitPrice', 'value', 'dutyRate', 'dutyAmount', 'packages', 'weight', 'netWeight'}
-DOCUMENT_TYPES = ('Invoice', 'Packing List', 'Customs Declaration', 'B/L or AWB', 'Other', 'SOP Evidence')
+DOCUMENT_TYPES = ('Invoice', 'Packing List', 'Customs Declaration', 'B/L or AWB', 'Other', 'SOP Evidence', 'POD')
 LEGACY = {'customerCode': 'ลูกค้า', 'po': 'PO Number', 'owner': 'ผู้รับผิดชอบ',
           'routeName': 'ชื่อRoute สายส่ง', 'invoiceDay': 'วันที่ Inv.', 'sourceDelay': 'จำนวนวันที่ล่าช้า',
-          'documentTerms': 'เงื่อนไขบิล', 'note': 'หมายเหตุเพิ่มเติม'}
+    'documentTerms': 'เงื่อนไขบิล', 'note': 'หมายเหตุเพิ่มเติม', 'driverCode': 'รหัสพนักงานขับรถ'}
 
 
 def number(value):
@@ -197,6 +203,10 @@ def write_job(db, changes, job_id=None, revision=None, action='edit', check_dupl
     old_identity = identity(merged), merged.get('declaration')
     old_code = merged.get('jobCode')
     merged.update(changes)
+    if merged.get('service') == 'Transport' and (
+            not previous or {'pickupDay', 'deliveryDay', 'carrier', 'plate', 'driver', 'transportStatus'} & changes.keys()):
+        from services.transport import check_plan
+        check_plan(db, merged, job_id)
     code = merged.get('jobCode')
     if code and code != old_code:
         duplicate_code = db.execute(

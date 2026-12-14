@@ -9,23 +9,25 @@ const dateKey=key=>ctx.config.dates.includes(key);
 const numericKey=key=>ctx.config.numbers.includes(key);
 const keySet=(...groups)=>Object.assign({},...groups.map(name=>ctx.config.groups[name]));
 const documentOptions=()=>ctx.config.documentTypes.map(label=>'<label>'+html(label)+'<input type="file" name="'+html(label)+'" accept="'+allowFiles+'" multiple></label>').join('');
+const masterNames={carrier:'carriers',plate:'vehicles',driver:'drivers',route:'routes'};
 const fieldsPanel=(heading,content)=>'<section class="panel"><div class="panel-head"><h2>'+html(heading)+'</h2></div>'+content+'</section>';
-const formField=(name,label,value='',required=false)=> {
+const formField=(name,label,value='',required=false,master={})=> {
   const mandatory=required?' required':'';
   const wide=['documentTerms','note'].includes(name);
-  const list=name==='status'?jobStates:name==='incoterm'?origins:name==='mode'?['Air','Sea','Road','Rail','Courier','Multimodal']:[];
+  const list=name==='status'?jobStates:name==='incoterm'?origins:name==='mode'?['Air','Sea','Road','Rail','Courier','Multimodal']:
+    name==='priority'?['Normal','High','Urgent']:(master[masterNames[name]]||[]).map(row=>row[name]);
   const opts=list.length?' list="values-'+name+'"':'';
   const kind=dateKey(name)?'date':numericKey(name)?'number':name==='email'?'email':name==='phone'?'tel':'text';
   if(kind==='date'&&value) value=String(value).slice(0,10);
   const field=wide?'<textarea name="'+name+'" maxlength="12000">'+html(value)+'</textarea>':
     '<input name="'+name+'" type="'+kind+'" value="'+html(value)+'"'+mandatory+opts+
       (kind==='number'?' step="any"':' maxlength="1024"')+'>'+
-      (list.length?'<datalist id="values-'+name+'">'+list.map(option=>'<option value="'+option+'"></option>').join('')+'</datalist>':'');
+      (list.length?'<datalist id="values-'+name+'">'+list.map(option=>'<option value="'+html(option)+'"></option>').join('')+'</datalist>':'');
   return '<label class="'+(wide?'wide':'')+'">'+html(label)+(required?' *':'')+field+'</label>';
 };
-function formFields(fields,data,required=false) {
+function formFields(fields,data,required=false,master={}) {
   return '<div class="field-grid">'+Object.entries(fields).map(([key,label])=>
-    formField(key,label,data[key]??'',required&&['day','customer'].includes(key))).join('')+'</div>';
+    formField(key,label,data[key]??'',required&&['day','customer'].includes(key),master)).join('')+'</div>';
 }
 function serviceSelect(service) {
   return '<label class="control">ประเภทงาน <select name="service">'+types.map(type=>'<option '+(type===service?'selected':'')+'>'+type+'</option>').join('')+'</select></label>';
@@ -88,6 +90,7 @@ async function manual(root,id) {
   const seq=ctx.sequence;
   root.innerHTML=skeleton();
   const job=id?await api(jobUrl(id)):null;
+  const master=await api('/api/transport/master').catch(()=>({}));
   if(seq!==ctx.sequence || !root.isConnected) return;
   if(job?.archived){root.innerHTML=empty('งานนี้อยู่ในคลัง','กู้คืนก่อนแก้ไขจากเมนูจัดการข้อมูล');return;}
   const init=job?.data||{service:'Transport',status:'PENDING'};
@@ -113,7 +116,7 @@ async function manual(root,id) {
     '</div></form>';
   const form=$('manual-job');
   const fieldGroup=()=> {
-    const content=draft.service==='Transport'?fieldsPanel('ข้อมูลขนส่ง',formFields(ctx.config.groups.transport,draft)):
+    const content=draft.service==='Transport'?fieldsPanel('ข้อมูลขนส่ง',formFields(ctx.config.groups.transport,draft,false,master)):
       ['Import','Export'].includes(draft.service)?fieldsPanel('ข้อมูลนำเข้าและส่งออก',formFields(ctx.config.groups.international,draft)):'';
     form.querySelector('[data-dynamic]').innerHTML=content;
   };
@@ -123,6 +126,16 @@ async function manual(root,id) {
   form.elements.service.addEventListener('change',()=>{
     draft={...draft,...collectFields(form)};
     fieldGroup();
+  });
+  form.querySelector('[data-dynamic]').addEventListener('change',event=>{
+    const {name,value}=event.target;
+    const row=(master[masterNames[name]]||[]).find(item=>item[name]===value);
+    if(!row)return;
+    const fields={plate:['carrier','vehicle_type'],driver:['carrier','plate','driverPhone','driverCode'],route:['routeName','origin','destination']};
+    for(const key of fields[name]||[]){
+      const source={driverPhone:'phone',driverCode:'code'}[key]||key;
+      if(form.elements[key]&&!form.elements[key].value&&row[source])form.elements[key].value=row[source];
+    }
   });
   form.addEventListener('input',event=>{if(['price','cost'].includes(event.target.name)) financeCalc(form);});
   form.querySelector('[data-clear]').addEventListener('click',safe(async()=>{

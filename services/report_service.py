@@ -15,8 +15,10 @@ REPORTS = {
         ('invoice','Invoice'), ('customer','Customer'), ('route','Route'), ('routeName','Route Name'),
         ('carrier','Carrier'), ('driver','Driver'), ('plate','Vehicle'), ('destination','Destination'),
         ('invoiceDay','Invoice Date'), ('due','Due Date'), ('returned','Return Date'),
-        ('delay','Delay (days)'), ('bill_status','Calculated KPI'), ('kpi','Source KPI'),
-        ('penalty','Penalty (THB)'), ('status','Job Status'),
+        ('delay','Delay (days)'), ('overdue_days','Overdue (days)'), ('bill_status','Calculated KPI'), ('kpi','Source KPI'),
+        ('penalty','Penalty (THB)'), ('transportStatus','Transport Status'), ('status','Source Status'),
+        ('pickupDay','Scheduled Pickup'), ('deliveryDay','Scheduled Delivery'), ('priority','Priority'),
+        ('price','Service Revenue (THB)'), ('cost','Service Cost (THB)'), ('profit','Gross Profit (THB)'),
     ]),
     'international': ('Import & Export Report', [
         ('jobCode','Job ID'), ('day','Job Date'), ('service','Type'), ('shipment','Shipment'), ('invoice','Invoice'),
@@ -33,7 +35,8 @@ REPORTS = {
     ]),
 }
 METRICS = {
-    'transport': {'documents':'Rows', 'shipments':'Distinct shipments', 'customers':'Customers',
+    'transport': {'documents':'Rows', 'shipments':'Distinct shipments', 'transport_jobs':'Tracked transport jobs',
+                  'revenue':'Service Revenue (THB)', 'cost':'Service Cost (THB)', 'profit':'Gross Profit (THB)', 'customers':'Customers',
                   'carriers':'Carriers', 'vehicles':'Vehicles', 'bills':'Distinct transport invoices',
                   'unidentified_bill_rows':'Rows without an invoice number', 'on_time':'On-time bills', 'late':'Late bills',
                   'waiting':'Waiting', 'overdue':'Overdue', 'missing':'Missing dates',
@@ -62,7 +65,7 @@ def details(db, args, job_ids=()):
     if scope == 'transport':
         meta.append(('Bill return reference', params['reference']))
     filters = ('q','service','customer','carrier','status','shipment','invoice','route','driver','plate',
-               'country','mode','incoterm','declaration','hs','bill','penalty','margin','archived')
+               'country','mode','incoterm','declaration','hs','bill','penalty','margin','archived','transportStatus','plan_day')
     if job_ids:
         meta.append(('Selection',f'{len(job_ids)} requested / {stats["documents"]} matching jobs'))
     meta.append(('Filters', ', '.join(f'{key}={args[key]}' for key in (*filters, 'group') if args.get(key)) or 'All'))

@@ -230,6 +230,8 @@ def analyze(db, token, settings, commit=False, dataset='real'):
             activity.append((job_id, 'import_update', previous['data']))
         else:
             data.update(id=job_id, source=sheet, rawSource=source)
+            if data.get('service') == 'Transport':
+                data['transportStatus'] = 'Pending'
             if pdf:
                 data['rawText'] = text
             inserts.append((job_id, encode(data)))
