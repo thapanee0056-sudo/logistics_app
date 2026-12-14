@@ -1,8 +1,10 @@
+import hashlib
 import json
 
 from werkzeug.exceptions import BadRequest, Conflict
 
 from services.database import encode
+from services.queries import bill_key
 
 STATES = ('Pending', 'Confirmed', 'Assigned', 'Scheduled', 'Picked Up', 'In Transit',
           'Delivered', 'Awaiting Documents', 'Completed', 'Cancelled')
@@ -17,6 +19,25 @@ DEMO_FIELDS = {
     'carriers': ('Carriers', {'carrier': 'carrier_name', 'code': 'carrier_id'}),
     'vehicles': ('Vehicles', {'plate': 'license_plate', 'code': 'vehicle_id', 'vehicle_type': 'vehicle_type'}),
 }
+
+
+def bill_rows(db, job_id):
+    return db.execute(f"""SELECT j.id,j.revision,json_extract(j.data,'$.due') due,
+        json_extract(j.data,'$.returned') returned FROM jobs j
+        WHERE j.archived=0 AND json_extract(j.data,'$.service')='Transport'
+        AND {bill_key()}=(SELECT {bill_key()} FROM jobs j WHERE j.id=?)
+        ORDER BY j.id""", (job_id,)).fetchall()
+
+
+def bill_edit(rows):
+    if not rows:
+        return None
+    revisions = [(row['id'], row['revision']) for row in rows]
+    edit = {'count': len(rows), 'version': hashlib.sha256(encode(revisions).encode()).hexdigest()}
+    for field in ('due', 'returned'):
+        values = {row[field] for row in rows if row[field]}
+        edit[field] = values.pop() if len(values) == 1 else ''
+    return edit
 
 
 def check_plan(db, job, job_id):

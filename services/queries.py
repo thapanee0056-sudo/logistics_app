@@ -4,30 +4,45 @@ from datetime import date
 from werkzeug.exceptions import BadRequest
 
 from services.database import TYPES
-from services.jobs import display_job, iso_date
+from services.jobs import TRADE_STATES, display_job, iso_date
 
 KPI_LABELS = {'on_time': 'คืนบิลตรงเวลา', 'late': 'คืนบิลล่าช้า', 'waiting': 'รอคืนบิล',
               'overdue': 'เกินกำหนดแต่ยังไม่คืน', 'missing': 'ข้อมูลไม่ครบ'}
 SCOPES = {'transport': ('Transport',), 'international': ('Import', 'Export'),
-          'dashboard': TYPES, 'sales': TYPES}
+          'dashboard': TYPES, 'sales': TYPES, 'operations': TYPES[:3]}
 REPORT_DIMENSIONS = {
     'transport': {'customer':'Customer','shipment':'Shipment','route':'Route','carrier':'Carrier',
                   'driver':'Driver','plate':'Vehicle','bill_status':'KPI Status','penalty':'Penalty'},
     'international': {'service':'Service','customer':'Customer','originCountry':'Origin Country',
                       'destinationCountry':'Destination Country','mode':'Mode','incoterm':'Incoterms',
-                      'shipment':'Shipment','declaration':'Declaration','hs':'HS Code','status':'Job Status'},
+                      'shipment':'Shipment','declaration':'Declaration','hs':'HS Code','status':'Job Status',
+                      'shipmentStatus':'Shipment Status','customsStatus':'Customs Status'},
     'sales': {'customer':'Customer','service':'Service','status':'Job Status'},
+    'operations': {'service':'Service','operations_status':'Operations Status','operations_priority':'Priority',
+                   'operations_owner':'Assignee'},
 }
 FILTERS = ('customer', 'carrier', 'status', 'transportStatus', 'shipment', 'invoice', 'route', 'driver', 'plate',
-           'declaration', 'mode', 'incoterm')
+           'declaration', 'mode', 'incoterm', 'operations_status', 'operations_owner', 'operations_priority',
+           *TRADE_STATES)
 KEYS = set(FILTERS) | {'service', 'day', 'delivery', 'due', 'returned', 'originCountry', 'destinationCountry',
                          'jobCode', 'destination', 'origin', 'routeName', 'owner', 'kpi', 'taxCurrency', 'packageUnit',
-                         'invoiceDay', 'pickupDay', 'deliveryDay', 'priority'}
-NUMS = ('price', 'cost', 'penalty', 'tax', 'customsValue', 'duty', 'vat', 'weight', 'packages', 'extra')
+                         'invoiceDay', 'pickupDay', 'deliveryDay', 'priority', 'etd', 'eta', 'operations_due'}
+NUMS = ('price', 'cost', 'penalty', 'tax', 'customsValue', 'duty', 'vat', 'weight', 'packages', 'extra',
+        'netWeight', 'otherTax')
 SORT = KEYS | set(NUMS) | {'id', 'bill_status', 'delay', 'overdue_days', 'profit', 'progress'}
+SELECTED_BILLS = """selected_bills AS (
+  SELECT bill_id,bill_status,min(date(day)) first_day FROM selected
+  WHERE bill_id IS NOT NULL GROUP BY bill_id,bill_status
+) """
 
 
 def key(name):
+    if name == 'operations_status':
+        return """coalesce(nullif(json_extract(j.data,'$.operations_status'),''),
+          CASE WHEN EXISTS (SELECT 1 FROM job_operations o WHERE o.job_id=j.id) THEN 'Sent' END)"""
+    if name in TRADE_STATES:
+        return f"""CASE WHEN json_extract(j.data,'$.service') IN ('Import','Export')
+          THEN nullif(json_extract(j.data,'$.{name}'),'') END"""
     if name == 'transportStatus':
         return """CASE WHEN json_extract(j.data,'$.service')='Transport' THEN
           coalesce(nullif(json_extract(j.data,'$.transportStatus'),''),
@@ -38,6 +53,10 @@ def key(name):
     return f"json_extract(j.data,'$.{name}')"
 
 
+def bill_key():
+    return f"nullif(upper(trim({key('invoice')})),'')"
+
+
 def query(args, job_ids=()):
     scope = args.get('scope', 'sales')
     allowed = SCOPES.get(scope)
@@ -46,6 +65,8 @@ def query(args, job_ids=()):
         raise BadRequest('ประเภทงานหรือตัวกรองไม่ถูกต้อง')
     params = {'archived': int(args.get('archived') == '1')}
     conditions = ['j.archived=:archived']
+    if scope == 'operations':
+        conditions.append(f"{key('operations_status')} IS NOT NULL")
     if job_ids:
         placeholders = []
         for index, job_id in enumerate(job_ids):
@@ -61,6 +82,8 @@ def query(args, job_ids=()):
         conditions.append(f"{key('service')} IN ({choices})")
     for name in FILTERS:
         if args.get(name):
+            if name in TRADE_STATES and args[name] not in TRADE_STATES[name]:
+                raise BadRequest('ตัวกรองสถานะนำเข้า–ส่งออกไม่ถูกต้อง')
             conditions.append(f'{key(name)}=:{name}')
             params[name] = args[name]
     for name, op in (('from', '>='), ('to', '<=')):
@@ -97,15 +120,15 @@ def query(args, job_ids=()):
     where = ' AND '.join(conditions)
     cte = f"""WITH extracted AS (
       SELECT j.*, {selection}, {numbers},
-        CASE WHEN {key('service')}='Transport' THEN nullif(upper(trim({key('invoice')})),'') END bill_id,
+        CASE WHEN {key('service')}='Transport' THEN {bill_key()} END bill_id,
         coalesce({key('owner')},json_extract(j.data,'$.ผู้รับผิดชอบ')) owner,
         coalesce({key('routeName')},json_extract(j.data,'$.ชื่อRoute สายส่ง')) routeName,
         coalesce(nullif({key('invoiceDay')},''),substr(json_extract(j.data,'$.วันที่ Inv.'),1,10)) invoiceDay
       FROM jobs j WHERE {where}
     ), bill_sources AS (
-      SELECT nullif(upper(trim({key('invoice')})),'') bill_id, {key('due')} due, {key('returned')} returned
+      SELECT {bill_key()} bill_id, {key('due')} due, {key('returned')} returned
       FROM jobs j WHERE j.archived=:archived AND {key('service')}='Transport'
-      AND nullif(upper(trim({key('invoice')})),'') IN (SELECT bill_id FROM extracted)
+      AND {bill_key()} IN (SELECT bill_id FROM extracted)
     ), bill_dates AS (
       SELECT bill_id, min(date(due)) due_day, min(date(returned)) returned_day,
         max(date(due))<>min(date(due)) OR max(date(returned))<>min(date(returned))
@@ -146,11 +169,16 @@ def query(args, job_ids=()):
         outer.append('profit IS NOT NULL')
     elif args.get('margin') == 'missing':
         outer.append('profit IS NULL')
-    cte += (' WHERE ' + ' AND '.join(outer) if outer else '') + '''), selected_bills AS (
-      SELECT bill_id,bill_status,min(date(day)) first_day FROM selected
-      WHERE bill_id IS NOT NULL GROUP BY bill_id,bill_status
-    ) '''
+    cte += (' WHERE ' + ' AND '.join(outer) if outer else '') + '), ' + SELECTED_BILLS
     return cte, params
+
+
+def sop_progress():
+    return """(SELECT CASE
+      WHEN count(*) FILTER (WHERE t.status<>'Not Applicable')=0 THEN NULL
+      ELSE round(100.0*count(*) FILTER (WHERE t.status='Completed') /
+        count(*) FILTER (WHERE t.status<>'Not Applicable')) END
+      FROM sop_tasks t WHERE t.job_id=selected.id AND t.service=selected.service)"""
 
 
 def fetch_page(db, args):
@@ -166,12 +194,7 @@ def fetch_page(db, args):
     page = min(page, max(1, (total + size - 1) // size))
     params.update(limit=size, offset=(page-1)*size)
     order = ordering(args)
-    mode = """SELECT *, (SELECT CASE
-      WHEN count(*) FILTER (WHERE t.status<>'Not Applicable')=0 THEN NULL
-      ELSE round(100.0*count(*) FILTER (WHERE t.status='Completed') /
-        count(*) FILTER (WHERE t.status<>'Not Applicable')) END
-      FROM sop_tasks t WHERE t.job_id=selected.id AND t.service=selected.service) AS progress
-      FROM selected"""
+    mode = f"SELECT *, {sop_progress()} AS progress FROM selected"
     rows = []
     for row in db.execute(cte + mode + order + ' LIMIT :limit OFFSET :offset', params):
         item = {field: row[field] for field in (KEYS | set(NUMS) | {'id','bill_status','delay','overdue_days','profit','margin','progress'})}
@@ -223,6 +246,20 @@ def grouping(db, args, cte, params, limit=None):
 
 def summary(db, args, charts=False, group_limit=25, job_ids=()):
     cte, params = query(args,job_ids)
+    fields = (KEYS | set(NUMS) | {'id', 'bill_id', 'bill_status', 'profit'})
+    if args.get('group') == 'hs':
+        fields.add('data')
+    columns = ','.join(f'"{field}"' for field in sorted(fields))
+    # All cards and charts reuse the filtered rows and invoice classifications for this request.
+    db.execute('CREATE TEMP TABLE summary_rows AS ' + cte + 'SELECT ' + columns + ' FROM selected', params)
+    try:
+        snapshot = 'WITH selected AS (SELECT * FROM temp.summary_rows), ' + SELECTED_BILLS
+        return summarize_rows(db, args, snapshot, params, charts, group_limit)
+    finally:
+        db.execute('DROP TABLE temp.summary_rows')
+
+
+def summarize_rows(db, args, cte, params, charts, group_limit):
     sql = """SELECT count(*) documents,count(DISTINCT nullif(shipment,'')) shipments,
       min(date(day)) first_day,max(date(day)) last_day,
       count(*) FILTER (WHERE service='Transport') transport,
@@ -266,6 +303,23 @@ def summary(db, args, charts=False, group_limit=25, job_ids=()):
         cte + """SELECT coalesce(nullif(packageUnit,''),'') unit,sum(packages) quantity FROM selected
         WHERE service IN ('Import','Export') AND packages IS NOT NULL GROUP BY 1""", params)]
     stats['grouping'] = grouping(db,args,cte,params,group_limit)
+    if args.get('scope') in ('operations','dashboard'):
+        stats['operations'] = dict(db.execute(cte + """SELECT
+          count(operations_status) received,
+          count(*) FILTER (WHERE upper(trim(operations_status))='COMPLETED') closed,
+          count(*) FILTER (WHERE date(operations_due)<date('now','localtime')
+            AND upper(trim(operations_status)) NOT IN ('COMPLETED','CANCELLED')) overdue FROM selected""", params).fetchone())
+        stats['sop'] = dict(db.execute(cte + """SELECT
+          count(DISTINCT selected.id) started,
+          count(*) FILTER (WHERE t.status='Completed') done,
+          count(*) FILTER (WHERE t.status<>'Not Applicable') applicable
+          FROM selected JOIN sop_tasks t ON t.job_id=selected.id AND t.service=selected.service""", params).fetchone())
+    if args.get('scope') == 'international':
+        stats['trade_states'] = {
+            field: [dict(row) for row in db.execute(
+                cte + f'SELECT "{field}" state,count(*) total FROM selected GROUP BY 1 ORDER BY 2 DESC,1', params)]
+            for field in TRADE_STATES
+        }
     if charts:
         short_range = stats['first_day'] and (date.fromisoformat(stats['last_day']) - date.fromisoformat(stats['first_day'])).days <= 90
         period = 10 if short_range else 7

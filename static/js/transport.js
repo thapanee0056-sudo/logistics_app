@@ -82,11 +82,37 @@ export function bindTransportStatus(drawer,job,refresh) {
   }));
 }
 
-export function transportBill(bill) {
+export function transportBill(bill, invoice) {
   if(!bill)return '';
+  const edit=bill.edit;
+  const form=edit?'<form data-transport-bill class="subpanel"><h3>บันทึกการคืนบิล</h3>'+
+    '<p>Invoice '+html(invoice)+' · '+fmt(edit.count)+' แถวเอกสารที่ใช้งานอยู่</p>'+
+    '<div class="field-grid"><label>กำหนดคืนบิล<input type="date" name="due" value="'+html(edit.due)+
+    '"></label><label>วันที่รับบิล<input type="date" name="returned" value="'+html(edit.returned)+
+    '"></label></div><button class="btn primary space-top" type="submit">'+icon('check')+'บันทึกวันที่</button></form>':'';
   return '<section class="subpanel"><h3>การคืนบิล ณ '+html(bill.reference)+'</h3><p>'+
     html(ctx.config.billLabels[bill.bill_status])+'</p><p>วันคืนล่าช้า '+fmt(bill.delay)+
-    ' · วันเกินกำหนด '+fmt(bill.overdue_days)+'</p></section>';
+    ' · วันเกินกำหนด '+fmt(bill.overdue_days)+'</p></section>'+form;
+}
+
+export function bindTransportBill(drawer,job,refresh) {
+  const form=drawer.querySelector('[data-transport-bill]');
+  if(!form)return;
+  const initial=new FormData(form);
+  form.addEventListener('submit',safe(async event=>{
+    event.preventDefault();
+    const dates=Object.fromEntries([...new FormData(form)].filter(([name,value])=>value!==initial.get(name)));
+    if(!Object.keys(dates).length){toast('กรุณาแก้ไขวันที่ก่อนบันทึก');return;}
+    const submit=form.querySelector('button');
+    submit.disabled=true;
+    try {
+      await api(jobUrl(job.data.id)+'/transport/bill',{method:'PUT',body:{...dates,version:job.bill.edit.version}});
+      toast('บันทึกวันที่คืนบิลแล้ว');
+      await refresh();
+    } finally {
+      submit.disabled=false;
+    }
+  }));
 }
 
 export function transportTabs(panels) {

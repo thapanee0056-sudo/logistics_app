@@ -2,7 +2,10 @@ import io
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+
+import pymupdf
 
 from app import create_app
 
@@ -12,7 +15,7 @@ class TransportWorkflowTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / 'jobs.db'
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
         self.client = create_app(path, path.with_name('unused-demo.db')).test_client()
 
@@ -89,4 +92,55 @@ class TransportWorkflowTest(unittest.TestCase):
         for format in ('csv','xlsx','pdf','print'):
             response=self.client.get('/reports/'+format+'?scope=transport&carrier=X&reference=2026-12-04')
             self.assertEqual(response.status_code,200,response.data[:500])
+
+    def test_bill_updates_all_active_invoice_rows_and_rejects_stale_version(self):
+        first = self.new_job(invoice='BILL-2', delivery='D1', due='2026-12-03')
+        second = self.new_job(invoice='bill-2', delivery='D2', penalty=25)
+        archived = self.new_job(invoice='BILL-2', delivery='D3')
+        self.assertEqual(self.client.delete(archived).status_code, 200)
+        edit = self.client.get(first).json['bill']['edit']
+        self.assertEqual((edit['count'], edit['due']), (2, '2026-12-03'))
+        endpoint = first + '/transport/bill'
+        result = self.client.put(endpoint, json=dict(version=edit['version'], returned='2026-12-04'))
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['updated'], 2)
+        detail = self.client.get(second + '?reference=2026-12-04').json
+        self.assertEqual(detail['data']['returned'], '2026-12-04')
+        self.assertEqual(detail['bill']['delay'], 1)
+        self.assertEqual(detail['activity'][0]['action'], 'transport_bill')
+        self.assertFalse(self.client.get(archived).json['data'].get('returned'))
+        self.assertEqual(self.client.put(endpoint, json=dict(version=edit['version'], returned='')).status_code, 409)
+        version = detail['bill']['edit']['version']
+        self.assertEqual(self.client.put(endpoint, json=dict(version=version, returned='invalid')).status_code, 400)
+        stats = self.client.get('/api/summary?scope=transport&reference=2026-12-04').json
+        self.assertEqual((stats['bills'], stats['late'], stats['penalty']), (1, 1, 25))
+        self.assertEqual(self.client.put(endpoint, json=dict(version=version, returned='')).json['updated'], 2)
+        self.assertEqual(self.client.get(second + '?reference=2026-12-04').json['bill']['bill_status'], 'overdue')
+
+    def test_transport_pdf_preview_commit_and_duplicate_detection(self):
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((48, 48), '\n'.join((
+                'Transport Job Order', 'Job received: 2026-12-01', 'Customer: PDF Customer',
+                'Invoice No: PDF-TRANSPORT-1', 'D/O: PDF-DO-1', 'Carrier: PDF Carrier',
+                'License Plate: TRUCK-17', 'Pickup Date: 2026-12-02', 'Delivery Date: 2026-12-03',
+            )))
+            pdf = document.tobytes()
+        stage = self.client.post('/api/preview', data={'file': (io.BytesIO(pdf), 'transport.pdf')})
+        self.assertEqual(stage.status_code, 200, stage.json)
+        endpoint = '/api/imports/' + stage.json['token']
+        settings = {'sheet': stage.json['sheet']}
+        preview = self.client.post(endpoint + '/preview', json=settings)
+        self.assertEqual(preview.status_code, 200, preview.json)
+        self.assertEqual(preview.json['inserted'], 1)
+        commit = self.client.post(endpoint + '/commit', json=dict(settings, digest=preview.json['digest']))
+        self.assertEqual(commit.status_code, 200, commit.json)
+        listing = self.client.get('/api/jobs?scope=transport&plate=TRUCK-17').json
+        self.assertEqual(listing['total'], 1)
+        detail = self.client.get('/api/jobs/' + listing['rows'][0]['id']).json
+        self.assertEqual(detail['data']['carrier'], 'PDF Carrier')
+        self.assertEqual(detail['data']['deliveryDay'], '2026-12-03')
+        self.assertEqual(len(detail['documents']), 1)
+        duplicate = self.client.post('/api/preview', data={'file': (io.BytesIO(pdf), 'renamed.pdf')})
+        self.assertEqual(duplicate.status_code, 409, duplicate.json)
 

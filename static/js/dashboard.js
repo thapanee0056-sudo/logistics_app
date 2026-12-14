@@ -99,6 +99,9 @@ function render(stats) {
     ['คืนบิลล่าช้า',fmt(stats.late),'clock','amber','นับตามเลข Invoice ไม่ซ้ำ'],
     ['บิลขนส่งไม่ซ้ำ',fmt(stats.bills),'file'],['ค่าปรับรวม',fmt(stats.penalty),'money','amber','THB'],
     ['ภาษีอากรรวม',tax,'file','purple'],
+    ['งานใน Operations',fmt(stats.operations.received),'send','',fmt(stats.operations.closed)+' งานปิดแล้ว'],
+    ['Operations เกินกำหนด',fmt(stats.operations.overdue),'clock','amber'],
+    ['ขั้นตอน SOP ที่เสร็จ',fmt(stats.sop.done)+' / '+fmt(stats.sop.applicable),'clipboard'],
   ];
   $('dashboard-content').innerHTML='<div class="section-head"><h2>ภาพรวมการดำเนินงาน</h2><small>วันที่อ้างอิง KPI '+html(dateText(stats.reference))+'</small></div>'+
     cards(primary,true)+cards(secondary)+
