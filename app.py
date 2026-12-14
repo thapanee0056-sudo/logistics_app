@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, HTTPException, NotFound, ServiceUnavailable
 
 from services.database import ROOT, TEMPLATES, connection, encode, ensure_tasks, migrate
+from services.declaration_form import TITLES, declaration_pdf, preview_pages
 from services.document_export import job_document, make_pdf, rendered_sections, report_document
 from services.demo_seed import DEMO_APPLICATION_ID, DEMO_PATH, canonical_name, different_database
 from services.imports import analyze, demo_marker, stage
@@ -144,6 +146,8 @@ def create_app(database_path=None, demo_database_path=None):
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        if request.endpoint=='export_job' and request.args.get('view') in ('paper','print'):
+            response.headers['Content-Security-Policy'] += "; img-src 'self' data:"
         if request.path.startswith(('/api/','/reports/')):
             response.headers['Cache-Control'] = 'no-store'
         return response
@@ -430,8 +434,22 @@ def create_app(database_path=None, demo_database_path=None):
                                                ('operations_status','สถานะการส่งต่อ'),('handover_date','วันที่ส่งต่อ')]
                 options['actions'] = list(zip(thai,english))
                 options['sent'] = c.execute('SELECT sent_at,message FROM job_operations WHERE job_id=?',(job_id,)).fetchone()
-            document = job_document(kind,job,g.dataset,**options)
-        return present_document(document,request.args.get('view','pdf'),kind+'-'+secure_filename(job_id))
+            if kind not in TITLES:
+                document = job_document(kind,job,g.dataset,**options)
+        view = request.args.get('view','pdf')
+        filename = kind+'-'+secure_filename(job_id)
+        if kind not in TITLES:
+            return present_document(document,view,filename)
+        if view not in ('paper','print','preview','pdf'):
+            raise BadRequest('รูปแบบเอกสารไม่ถูกต้อง')
+        pdf = declaration_pdf(kind,job,g.dataset)
+        if view in ('paper','print'):
+            return render_template('declaration_preview.html',title=TITLES[kind][2],pages=list(preview_pages(pdf)),
+                                   notices=([ 'SAMPLE — FOR DEMONSTRATION ONLY' ] if g.dataset=='demo' else [])+
+                                           ['DRAFT — NOT AN OFFICIAL CUSTOMS DECLARATION'],
+                                   filename=filename+'.pdf',encoded=base64.b64encode(pdf).decode('ascii'))
+        return send_file(io.BytesIO(pdf),mimetype='application/pdf',as_attachment=view=='pdf',
+                         download_name=filename+'.pdf')
 
     @app.get('/reports/<format>')
     def report(format):

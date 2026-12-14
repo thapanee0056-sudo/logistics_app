@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="th">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/declaration.css') }}">
+<script src="{{ url_for('static',filename='js/declaration.js') }}" defer></script></head>
+<body>
+<nav aria-label="เครื่องมือเอกสาร">
+<button id="back" type="button">Back</button>
+<button id="zoom-out" type="button" aria-label="Zoom Out">−</button>
+<button id="zoom-in" type="button" aria-label="Zoom In">+</button>
+<button id="fit" type="button">Fit Page</button>
+<button id="print-report" type="button">Print</button>
+<a id="download" download="{{ filename }}" href="data:application/pdf;base64,{{ encoded }}">Download PDF</a>
+<span id="zoom" aria-live="polite"></span>
+</nav>
+<main id="paper" aria-label="{{ notices|join(' · ') }}">
+{% for page in pages %}<img class="page" alt="หน้า {{ loop.index }} ของ {{ title }}" src="data:image/png;base64,{{ page }}">{% endfor %}
+</main>
+</body></html>
+

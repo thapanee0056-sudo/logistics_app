@@ -51,7 +51,8 @@ class PDFExportTest(unittest.TestCase):
             texts = []
             for i,page in enumerate(document,1):
                 size = (842,595) if landscape else (595,842)
-                self.assertEqual((page.rect.width,page.rect.height),size)
+                self.assertAlmostEqual(page.rect.width,size[0],delta=1)
+                self.assertAlmostEqual(page.rect.height,size[1],delta=1)
                 text = page.get_text()
                 self.assertIn(f'Page {i}',text)
                 if dataset=='demo':

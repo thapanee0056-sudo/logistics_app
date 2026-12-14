@@ -73,7 +73,7 @@ export function anchor(label, symbol, url, variant='secondary', attrs='') {
 export function jobDocumentActions(id,kind) {
   const url='/reports/jobs/'+encodeURIComponent(id)+'/'+kind;
   return '<div class="actions space-top" aria-label="เอกสารจากระบบ">'+
-    anchor('ดูตัวอย่างเอกสาร','eye',datasetUrl(url+'?view=preview'),'secondary','target="_blank" rel="noopener"')+
+    anchor('ดูตัวอย่างเอกสาร','eye',datasetUrl(url+(kind.endsWith('-declaration')?'?view=paper':'?view=preview')),'secondary','target="_blank" rel="noopener"')+
     anchor('สร้าง PDF','file',datasetUrl(url+'?view=pdf'))+
     anchor('พิมพ์','file',datasetUrl(url+'?view=print'),'secondary','target="_blank" rel="noopener"')+'</div>';
 }
