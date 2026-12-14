@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<script defer src="{{ url_for('static', filename='js/print.js') }}"></script>
+</head>
+<body class="print-report">
+<header class="report-heading"><h1>{{ name }}</h1><button type="button" class="btn primary" id="print-report">พิมพ์รายงาน</button></header>
+<table class="report-summary"><tbody>
+{% for label, value in meta[1:] %}<tr><th scope="row">{{ label }}</th><td>{{ 'N/A' if value is none else value }}</td></tr>{% endfor %}
+</tbody></table>
+<div class="report-table"><table><thead><tr>{% for label in headers %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in records %}<tr>{% for value in row %}<td>{{ '—' if value is none else value }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+</body></html>
+

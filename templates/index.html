@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
+  <title>Logistics Workspace</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script defer src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+  <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body data-dataset="{{ dataset }}">
+  <div class="shell" id="shell">
+    <button type="button" class="scrim" id="scrim" aria-label="ปิดเมนู" hidden></button>
+    <aside id="sidebar" class="sidebar" aria-label="เมนูหลัก">
+      <a class="brand" href="#dashboard">
+        <span class="brand-symbol" id="brand-symbol"></span>
+        <span class="brand-copy"><strong>Logistics</strong><small>OPERATIONS WORKSPACE</small></span>
+      </a>
+      <nav id="navigation"></nav>
+      <div class="sidebar-footer"><span class="live-dot"></span><span>Local Workspace</span><small>v2</small></div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="icon-button" type="button" id="toggle-sidebar" aria-label="เปิดหรือย่อเมนู" aria-controls="sidebar"></button>
+        <div id="breadcrumb" class="breadcrumb" aria-label="หน้าปัจจุบัน"></div>
+        <div class="topbar-end">
+          {% if dataset == 'demo' %}<span class="badge amber demo-mode">Demo Mode</span>{% endif %}
+          <select id="data-mode" aria-label="เลือกแหล่งข้อมูล">
+            <option value="real" {% if dataset == 'real' %}selected{% endif %}>Real Data</option>
+            <option value="demo" {% if dataset == 'demo' %}selected{% endif %} {% if not demo_ready and dataset != 'demo' %}disabled{% endif %}>Demo Data</option>
+          </select>
+          <button class="avatar" id="workspace-info" type="button" title="ข้อมูล Workspace" aria-label="ข้อมูล Workspace">LW</button></div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div class="page-head"><div><h1 id="title">Dashboard</h1><p id="subtitle"></p></div><div class="actions" id="page-actions"></div></div>
+        <div id="view" aria-live="off"></div>
+      </main>
+    </div>
+  </div>
+  <dialog id="drawer" class="drawer"><div class="dialog-head"><h2 id="drawer-title">รายละเอียดงาน</h2><form method="dialog"><button class="icon-button" type="submit" data-icon="x" aria-label="ปิด"></button></form></div><div id="drawer-body" class="dialog-body"></div></dialog>
+  <dialog id="confirm" class="confirm" aria-labelledby="confirm-title"><form method="dialog"><h2 id="confirm-title"></h2><p id="confirm-text"></p><div class="actions"><button class="btn secondary" value="cancel">ยกเลิก</button><button class="btn primary" value="accept">ยืนยัน</button></div></form></dialog>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
+
