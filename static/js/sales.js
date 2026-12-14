@@ -9,23 +9,25 @@ const dateKey=key=>ctx.config.dates.includes(key);
 const numericKey=key=>ctx.config.numbers.includes(key);
 const keySet=(...groups)=>Object.assign({},...groups.map(name=>ctx.config.groups[name]));
 const documentOptions=()=>ctx.config.documentTypes.map(label=>'<label>'+html(label)+'<input type="file" name="'+html(label)+'" accept="'+allowFiles+'" multiple></label>').join('');
+const masterNames={carrier:'carriers',plate:'vehicles',driver:'drivers',route:'routes'};
 const fieldsPanel=(heading,content)=>'<section class="panel"><div class="panel-head"><h2>'+html(heading)+'</h2></div>'+content+'</section>';
-const formField=(name,label,value='',required=false)=> {
+const formField=(name,label,value='',required=false,master={})=> {
   const mandatory=required?' required':'';
   const wide=['documentTerms','note'].includes(name);
-  const list=name==='status'?jobStates:name==='incoterm'?origins:name==='mode'?['Air','Sea','Road','Rail','Courier','Multimodal']:[];
+  const list=name==='status'?jobStates:name==='incoterm'?origins:name==='mode'?['Air','Sea','Road','Rail','Courier','Multimodal']:
+    name==='priority'?['Normal','High','Urgent']:(master[masterNames[name]]||[]).map(row=>row[name]);
   const opts=list.length?' list="values-'+name+'"':'';
   const kind=dateKey(name)?'date':numericKey(name)?'number':name==='email'?'email':name==='phone'?'tel':'text';
   if(kind==='date'&&value) value=String(value).slice(0,10);
   const field=wide?'<textarea name="'+name+'" maxlength="12000">'+html(value)+'</textarea>':
     '<input name="'+name+'" type="'+kind+'" value="'+html(value)+'"'+mandatory+opts+
       (kind==='number'?' step="any"':' maxlength="1024"')+'>'+
-      (list.length?'<datalist id="values-'+name+'">'+list.map(option=>'<option value="'+option+'"></option>').join('')+'</datalist>':'');
+      (list.length?'<datalist id="values-'+name+'">'+list.map(option=>'<option value="'+html(option)+'"></option>').join('')+'</datalist>':'');
   return '<label class="'+(wide?'wide':'')+'">'+html(label)+(required?' *':'')+field+'</label>';
 };
-function formFields(fields,data,required=false) {
+function formFields(fields,data,required=false,master={}) {
   return '<div class="field-grid">'+Object.entries(fields).map(([key,label])=>
-    formField(key,label,data[key]??'',required&&['day','customer'].includes(key))).join('')+'</div>';
+    formField(key,label,data[key]??'',required&&['day','customer'].includes(key),master)).join('')+'</div>';
 }
 function serviceSelect(service) {
   return '<label class="control">ประเภทงาน <select name="service">'+types.map(type=>'<option '+(type===service?'selected':'')+'>'+type+'</option>').join('')+'</select></label>';
@@ -84,13 +86,14 @@ function financeCalc(form) {
   const margin=profit!=null&&Number(price)!==0?fmt(profit*100/Number(price))+'%':'ยังไม่มีข้อมูล';
   node.textContent='กำไรขั้นต้น '+fmt(profit)+(profit==null?'':' THB')+' · Profit Margin '+margin;
 }
-async function manual(root,id) {
+async function manual(root,id,service) {
   const seq=ctx.sequence;
   root.innerHTML=skeleton();
   const job=id?await api(jobUrl(id)):null;
+  const master=await api('/api/transport/master').catch(()=>({}));
   if(seq!==ctx.sequence || !root.isConnected) return;
   if(job?.archived){root.innerHTML=empty('งานนี้อยู่ในคลัง','กู้คืนก่อนแก้ไขจากเมนูจัดการข้อมูล');return;}
-  const init=job?.data||{service:'Transport',status:'PENDING'};
+  const init=job?.data||{service:['Import','Export'].includes(service)?service:'Transport',status:'PENDING'};
   let draft={...init};
   const legacy=Object.entries(job?.legacy||{}).filter(([,value])=>['string','number'].includes(typeof value)||value==null);
   const showLegacy=legacy.length?'<details class="panel"><summary>แก้ไขคอลัมน์เดิม</summary><div class="field-grid space-top" data-legacy>'+
@@ -113,7 +116,7 @@ async function manual(root,id) {
     '</div></form>';
   const form=$('manual-job');
   const fieldGroup=()=> {
-    const content=draft.service==='Transport'?fieldsPanel('ข้อมูลขนส่ง',formFields(ctx.config.groups.transport,draft)):
+    const content=draft.service==='Transport'?fieldsPanel('ข้อมูลขนส่ง',formFields(ctx.config.groups.transport,draft,false,master)):
       ['Import','Export'].includes(draft.service)?fieldsPanel('ข้อมูลนำเข้าและส่งออก',formFields(ctx.config.groups.international,draft)):'';
     form.querySelector('[data-dynamic]').innerHTML=content;
   };
@@ -124,10 +127,20 @@ async function manual(root,id) {
     draft={...draft,...collectFields(form)};
     fieldGroup();
   });
+  form.querySelector('[data-dynamic]').addEventListener('change',event=>{
+    const {name,value}=event.target;
+    const row=(master[masterNames[name]]||[]).find(item=>item[name]===value);
+    if(!row)return;
+    const fields={plate:['carrier','vehicle_type'],driver:['carrier','plate','driverPhone','driverCode'],route:['routeName','origin','destination']};
+    for(const key of fields[name]||[]){
+      const source={driverPhone:'phone',driverCode:'code'}[key]||key;
+      if(form.elements[key]&&!form.elements[key].value&&row[source])form.elements[key].value=row[source];
+    }
+  });
   form.addEventListener('input',event=>{if(['price','cost'].includes(event.target.name)) financeCalc(form);});
   form.querySelector('[data-clear]').addEventListener('click',safe(async()=>{
     if(!await ask(job?'คืนค่าฟอร์มหรือไม่?':'ล้างฟอร์มหรือไม่?',job?'จะโหลดค่าที่บันทึกไว้ล่าสุด':'ข้อมูลที่กรอกไว้ในฟอร์มจะถูกล้าง'))return;
-    await manual(root,id);
+    await manual(root,id,service);
   }));
   form.addEventListener('submit',safe(async event=>{
     event.preventDefault();
@@ -153,6 +166,7 @@ async function manual(root,id) {
       if(edited!==String(value??''))raw[key]=edited;
     });
     if(Object.keys(raw).length) submitted.legacy=raw;
+    if(intent==='operations')submitted.receiveOperations=true;
     const upload=new FormData();
     upload.append('job',JSON.stringify(submitted));
     for(const category of ctx.config.documentTypes) {
@@ -176,11 +190,12 @@ function previewEditor(row,apply,pdf=false) {
   const original=row.data;
   const values={...original};
   const groups=pdf?['general','international','transport','financial']:['general','transport','international','financial'];
-  const weightGroup=pdf?'international':'transport';
+  const measuresGroup=pdf&&values.service!=='Transport'?'international':'transport';
   const editor=showDrawer(pdf?'ตรวจสอบข้อมูลใบขนสินค้า':'ตรวจสอบแถว '+row.row,
     '<form id="preview-edit" class="preview-editor">'+serviceSelect(values.service)+
     groups.map(group=>{
-      const fields=Object.fromEntries(Object.entries(ctx.config.groups[group]).filter(([key])=>key!=='weight'||group===weightGroup));
+      const fields=Object.fromEntries(Object.entries(ctx.config.groups[group]).filter(([key])=>
+        !['weight','packages'].includes(key)||group===measuresGroup));
       const open=group==='general'||(pdf&&group==='international');
       const label={general:'ข้อมูลทั่วไป',transport:'ข้อมูลขนส่ง',international:'ข้อมูลนำเข้าและส่งออก',financial:'ข้อมูลค่าบริการ'}[group];
       return '<details class="subpanel" '+(open?'open':'')+'><summary>'+html(label)+
@@ -353,13 +368,13 @@ function importPanel(root) {
   }));
 }
 
-export async function salesEntry(root, id, tab='manual') {
+export async function salesEntry(root, id, tab='manual', service) {
   const forceManual=Boolean(id);
   root.innerHTML='<div class="tabs"><a href="#entry" class="tab '+(tab==='manual'||forceManual?'active':'')+
     '">กรอกข้อมูลด้วยตนเอง</a><a href="#entry?tab=file" class="tab '+(tab==='file'&&!forceManual?'active':'')+
     '">นำเข้าข้อมูลจากไฟล์</a></div><div data-sales-form></div>';
   const body=root.querySelector('[data-sales-form]');
   if(tab==='file'&&!forceManual) importPanel(body);
-  else await manual(body,id);
+  else await manual(body,id,service);
 }
 

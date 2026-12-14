@@ -33,6 +33,17 @@ LABELS = {
     'vat': r'VAT(?: Amount)?|ภาษีมูลค่าเพิ่ม', 'tax': r'Total Tax|ภาษีอากรรวม',
     'etd': r'ETD', 'eta': r'ETA', 'customsDay': r'Declaration Date|วันที่ใบขน|วันนำเข้า|วันส่งออก',
 }
+TRANSPORT_LABELS = {
+    'delivery': r'D/O|Delivery Order(?: No\.?| Number)?|เลขที่ D/O',
+    'carrier': r'Carrier|Transport Company|บริษัทขนส่ง',
+    'plate': r'License Plate|Vehicle Plate|ทะเบียนรถ',
+    'driver': r'Driver(?: Name)?|คนขับ|ชื่อคนขับ',
+    'route': r'Route(?: Code)?|เส้นทาง|รหัสเส้นทาง',
+    'pickupDay': r'Pickup Date|วันที่นัดรับสินค้า',
+    'deliveryDay': r'Delivery Date|วันที่จัดส่ง',
+    'due': r'Bill Return Due(?: Date)?|กำหนดคืนบิล',
+    'returned': r'Bill Returned(?: Date)?|วันที่รับบิล',
+}
 ITEM_LABELS = {
     'companyName': r'Issuing Company|บริษัทผู้ออกเอกสาร',
     'billOfLading': r'Bill of Lading(?:\s*(?:No\.?|Number))?|B/L(?:\s*No\.?)?',
@@ -66,9 +77,9 @@ def field_value(key, value):
     return value
 
 
-def positioned_fields(pages):
+def positioned_fields(pages, fields=LABELS):
     labels = {key:re.compile(rf'(?:{label})(?:\s*\([A-Z]{{3}}\))?\s*[:：]?',re.I)
-              for key,label in LABELS.items()}
+              for key,label in fields.items()}
     matches = {}
     for page in pages:
         for row in page:
@@ -137,6 +148,15 @@ def extract(content):
         ) if re.search(pattern,text,re.I | re.M)
     ]
     row['service'] = directions[0] if len(directions)==1 else 'Unclassified'
+    if not directions and re.search(
+            r'^[ \t]*(?:Transport(?:ation)? (?:Job Order|Shipment Summary)|ใบสั่งงานขนส่ง(?:[ \t]*/[ \t]*Transport Job Order)?)[ \t]*$',
+            text, re.I | re.M):
+        row['service'] = 'Transport'
+        transport = positioned_fields(arranged, LABELS | TRANSPORT_LABELS)
+        for key, label in TRANSPORT_LABELS.items():
+            value = (transport.get(key) or [field_value(key, labeled(text, label))])[0]
+            if value is not None:
+                row[key] = value
     blocked = len({d.upper() for d in declarations})>1 or len(directions)>1
     if blocked:
         warnings.append('พบหลายใบขนหรือหลายประเภทงานใน PDF เดียว กรุณาแยกไฟล์ก่อนนำเข้า')

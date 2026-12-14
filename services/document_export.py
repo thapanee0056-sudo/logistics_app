@@ -142,12 +142,20 @@ def job_document(kind, job, dataset, *, assignments=(), actions=(), sent=None, s
 
 
 REPORT_COLUMNS = {
+    'operations': [
+        ('งาน / Job', ('Job ID','Type','Job Date','Customer')),
+        ('เอกสาร / References', ('Shipment','Invoice')),
+        ('มอบหมาย / Assignment', ('Assignee','Operations Due','Priority')),
+        ('ความคืบหน้า / Progress', ('Operations Status','SOP Progress (%)')),
+    ],
     'transport': [
-        ('งาน / Job',('Job ID','Job Date','Job Status')), ('เลขอ้างอิง / References',('Shipment','D/O','Invoice')),
+        ('งาน / Job',('Job ID','Job Date','Transport Status','Source Status','Priority')),
+        ('เลขอ้างอิง / References',('Shipment','D/O','Invoice')),
         ('ลูกค้า / เส้นทาง',('Customer','Route','Route Name','Destination')),
-        ('ผู้ขนส่ง / Carrier',('Carrier','Driver','Vehicle')),
+        ('ผู้ขนส่ง / Carrier',('Carrier','Driver','Vehicle','Scheduled Pickup','Scheduled Delivery')),
         ('คืนบิล / Returns',('Invoice Date','Due Date','Return Date')),
-        ('KPI / ค่าปรับ',('Delay (days)','Calculated KPI','Source KPI','Penalty (THB)')),
+        ('KPI / ค่าปรับ',('Delay (days)','Overdue (days)','Calculated KPI','Source KPI','Penalty (THB)')),
+        ('ค่าบริการ / THB',('Service Revenue (THB)','Service Cost (THB)','Gross Profit (THB)')),
     ],
     'sales': [
         ('งาน / Job',('Job ID','Job Date','Type','Job Status')),
@@ -161,7 +169,8 @@ REPORT_COLUMNS = {
         ('ภาษี / Customs',('Customs Value','Duty','VAT','Total Tax','Tax Currency')),
     ],
 }
-REPORT_SUBTITLE = {'transport':'รายงานขนส่ง','sales':'รายงานยอดขาย','international':'รายงานนำเข้า–ส่งออก'}
+REPORT_SUBTITLE = {'transport':'รายงานขนส่ง','sales':'รายงานยอดขาย','international':'รายงานนำเข้า–ส่งออก',
+                   'operations':'รายงาน Operations และ SOP'}
 SHORT_LABEL = {'Job ID':'ID','Job Date':'Date','Job Status':'Status','Route Name':'Name',
                'Invoice Date':'Inv. date','Return Date':'Returned','Delay (days)':'Delay (d)',
                'Calculated KPI':'KPI','Source KPI':'Source KPI'}

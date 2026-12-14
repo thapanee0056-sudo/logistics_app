@@ -9,7 +9,7 @@ const NAV=[
   ['Sales Management',[['entry','บันทึกงานขาย','plus'],['sales','รายการงานขาย','list']]],
   ['Logistics Management',[['transport','ระบบขนส่ง','truck'],['international','ระบบนำเข้า-ส่งออก','globe']]],
   ['Operations',[['operations','สั่งงาน Operations','send'],['sop','SOP Checklist','clipboard']]],
-  ['Reports',[['transport-report','รายงานขนส่ง','chart'],['international-report','รายงานนำเข้า-ส่งออก','chart'],['sales-report','รายงานยอดขาย','money']]],
+  ['Reports',[['transport-report','รายงานขนส่ง','chart'],['international-report','รายงานนำเข้า-ส่งออก','chart'],['sales-report','รายงานยอดขาย','money'],['operations-report','รายงาน Operations และ SOP','chart']]],
   ['System',[['history','ประวัติการนำเข้าไฟล์','import'],['data','จัดการข้อมูล','settings']]],
 ];
 const DESCRIPTION={
@@ -18,11 +18,12 @@ const DESCRIPTION={
   sales:'ค้นหาและจัดการงานในฐานข้อมูล',
   transport:'ติดตามรายการขนส่งและการคืนเอกสาร',
   international:'ติดตาม Shipment ใบขนสินค้า และภาษีอากร',
-  operations:'จัดทำข้อความเพื่อส่งต่องานให้ฝ่าย Operations',
+  operations:'รับงาน มอบหมาย ติดตามสถานะ และตรวจ SOP ก่อนปิดงาน',
   sop:'ติดตามขั้นตอน เอกสาร และความคืบหน้าของแต่ละงาน',
   'transport-report':'วิเคราะห์รายการขนส่ง เส้นทาง และผลการคืนบิล',
   'international-report':'วิเคราะห์รายการนำเข้า-ส่งออกและข้อมูลศุลกากร',
   'sales-report':'สรุปค่าบริการ ต้นทุน และกำไรจากรายการที่มีข้อมูลครบ',
+  'operations-report':'ติดตามผู้รับผิดชอบ วันครบกำหนด สถานะงาน และความคืบหน้า SOP',
   history:'ตรวจสอบผลและข้อผิดพลาดของแต่ละไฟล์',
   data:'ตรวจสอบงานที่ยังไม่จำแนกและกู้คืนงานที่เก็บเข้าคลัง',
 };
@@ -73,7 +74,10 @@ function head(page,id,tab) {
   $('breadcrumb').innerHTML='<span>'+html(route.group)+'</span>'+icon('right')+'<strong>'+html(route.label)+'</strong>';
   const actions=$('page-actions');
   actions.innerHTML='';
-  if(['dashboard','sales','transport','international'].includes(page)){
+  if(page==='international'){
+    actions.innerHTML=anchor('เพิ่มงานนำเข้า','plus','#entry?service=Import','primary')+
+      anchor('เพิ่มงานส่งออก','plus','#entry?service=Export')+anchor('นำเข้า Excel / PDF','upload','#entry?tab=file');
+  } else if(['dashboard','sales','transport'].includes(page)){
     actions.innerHTML=anchor('บันทึกงานขาย','plus',linkTo('entry'),'primary');
     if(page==='dashboard')actions.insertAdjacentHTML('afterbegin',anchor('ดูรายงาน','chart',linkTo('transport-report')));
   } else if(page==='sop'){
@@ -115,13 +119,14 @@ async function navigate() {
   try{
     switch(page){
       case 'dashboard': await dashboard(stage);break;
-      case 'entry': await salesEntry(stage,id,tab);break;
+      case 'entry': await salesEntry(stage,id,tab,params.get('service'));break;
       case 'sales': await listing(stage);break;
-      case 'transport': await listing(stage,{scope:'transport'});break;
+      case 'transport': await listing(stage,{scope:'transport',jobId:id});break;
       case 'international': await listing(stage,{scope:'international'});break;
       case 'transport-report': await listing(stage,{scope:'transport',report:true});break;
       case 'international-report': await listing(stage,{scope:'international',report:true});break;
       case 'sales-report': await listing(stage,{report:true,finance:true});break;
+      case 'operations-report': await listing(stage,{scope:'operations',report:true});break;
       case 'operations': await operations(stage,id);break;
       case 'sop': await sop(stage,id);break;
       case 'history': await history(stage);break;

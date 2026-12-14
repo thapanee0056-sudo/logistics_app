@@ -20,30 +20,77 @@ async function lookup(root,page) {
   select.addEventListener('change',()=>{if(select.value)location.hash=linkTo(page,select.value);});
   await run();
 }
-function operationsUI(jobId,result) {
-  return '<div class="field-grid"><label>ภาษา<select data-language><option value="th">ไทย</option><option value="en">English</option></select></label></div>'+
+function operationsUI(jobId,result,language='th') {
+  const handover=result.handover||{};
+  const readonly=result.archived||handover.closed_at;
+  const options=(values,current)=>values.map(value=>'<option'+(value===current?' selected':'')+'>'+html(value)+'</option>').join('');
+  const state=ctx.config.operationsStates.includes(handover.status)&&handover.status!=='Completed'?handover.status:
+    handover.owner?'Assigned':'Received';
+  const assignment=['Transport','Import','Export'].includes(result.service)&&!readonly?
+    '<form class="subpanel" data-assignment><h3>รับงานและมอบหมาย</h3><div class="field-grid">'+
+    '<label>ผู้รับผิดชอบ Operations<input name="owner" maxlength="250" value="'+html(handover.owner||'')+'"></label>'+
+    '<label>กำหนดเสร็จ<input name="due" type="date" value="'+html(handover.due||'')+'"></label>'+
+    '<label>ความสำคัญ<select name="priority"><option value="">ยังไม่ระบุ</option>'+
+    options(ctx.config.operationsPriorities,handover.priority)+'</select></label>'+
+    '<label>สถานะ<select name="status">'+options(ctx.config.operationsStates,state)+'</select></label></div>'+
+    '<button type="submit" class="btn secondary space-top">'+icon('check')+'บันทึก Operations</button></form>':'';
+  const checklist=result.checklist;
+  const events={operations_received:'รับงานจากฝ่ายขาย',operations_updated:'อัปเดต Operations',
+    operations_closed:'ปิดงาน',operations_confirmed:'ยืนยันส่งข้อความ',
+    transport_assignment:'มอบหมาย Operations'};
+  return '<div data-operations-body>'+assignment+
+    '<div class="actions space-top">'+anchor('เปิด SOP Checklist','clipboard',linkTo('sop',jobId))+
+    '<small>'+html(checklist.done)+' / '+html(checklist.related)+' ขั้นตอน · '+(checklist.ready?'พร้อมปิดงาน':'รอตรวจ SOP')+'</small></div>'+
+    '<div class="field-grid space-top"><label>ภาษา<select data-language><option value="th"'+(language==='th'?' selected':'')+
+    '>ไทย</option><option value="en"'+(language==='en'?' selected':'')+'>English</option></select></label></div>'+
     '<div class="actions space-top">'+button('สร้างข้อความ','spark','data-generate')+
     button('คัดลอกข้อความ','copy','data-copy','primary')+
     button('ยืนยันการส่งงานแล้ว','check','data-sent')+'</div>'+
     '<label class="control space-top">ข้อความสั่งงาน<textarea class="operation-message" data-message maxlength="24000">'+html(result.message)+'</textarea></label>'+
-    (result.handover?'<p class="notice">ผู้รับงาน Operations '+html(result.handover.owner||'—')+
-      ' · '+html(result.handover.status||'—')+(result.handover.date?' · '+html(result.handover.date):'')+'</p>':'')+
+    (result.handover?'<p class="notice">'+html([handover.status,handover.owner,handover.date,
+      handover.due&&'ครบกำหนด '+handover.due,handover.priority,handover.closed_at].filter(Boolean).join(' · '))+'</p>':'')+
     '<p class="notice" data-sent-status>'+(result.sent?'ยืนยันส่งงานล่าสุด '+html(result.sent.sent_at)+' UTC':'ยังไม่ได้ยืนยันการส่งงาน')+'</p>'+
     (result.sent?'<details class="subpanel"><summary>ข้อความที่ยืนยันส่งล่าสุด</summary><pre class="source">'+html(result.sent.message)+'</pre></details>':'')+
     jobDocumentActions(jobId,'operations')+
-    '<div class="actions space-top">'+anchor('เปิดหน้า Operations','send',linkTo('operations',jobId))+'</div>';
+    (result.history.length?'<section class="subpanel"><h3>ประวัติ Operations</h3><div class="event-list">'+result.history.map(event=>
+      '<small>'+html([event.at+' UTC',events[event.action],event.detail?.to,event.detail?.actor,
+        event.detail?.due,event.detail?.priority].filter(Boolean).join(' · '))+'</small>').join('')+'</div></section>':'')+
+    (ctx.page==='operations'?'':'<div class="actions space-top">'+anchor('เปิดหน้า Operations','send',linkTo('operations',jobId))+'</div>')+'</div>';
 }
-function bindOperations(host,id) {
+function bindOperations(container,id,result,language='th') {
+  const host=container.querySelector('[data-operations-body]');
   const url=jobUrl(id)+'/operations';
-  let language='th';
   const dropdown=host.querySelector('[data-language]');
   const message=host.querySelector('[data-message]');
+  let generated=result.message;
+  host.querySelector('[data-sent]').disabled=result.archived||Boolean(result.handover?.closed_at);
+  const reload=async()=>{
+    const draft=message.value!==generated?message.value:null;
+    const data=await api(url+'?'+qs({language}));
+    if(!host.isConnected)return;
+    host.outerHTML=operationsUI(id,data,language);
+    if(draft!==null)container.querySelector('[data-message]').value=draft;
+    bindOperations(container,id,data,language);
+  };
+  host.querySelector('[data-assignment]')?.addEventListener('submit',safe(async event=>{
+    event.preventDefault();
+    const form=event.currentTarget;
+    const body={...Object.fromEntries(new FormData(form)),revision:result.revision};
+    if(body.status==='Completed'&&!await ask('ปิดงานนี้หรือไม่?','ระบบจะตรวจ SOP ที่เกี่ยวข้องก่อนปิดงาน'))return;
+    const submit=form.querySelector('button');
+    submit.disabled=true;
+    try {
+      await api(url,{method:'PUT',body});
+      await reload();
+      toast(body.status==='Completed'?'ปิดงานแล้ว':'บันทึก Operations แล้ว');
+    } finally {submit.disabled=false;}
+  }));
   const generate=safe(async()=>{
     if(!host.isConnected)return;
     const selected=dropdown.value;
     const data=await api(url+'?'+qs({language:selected}));
     if(dropdown.value!==selected||!host.isConnected)return;
-    message.value=data.message;language=selected;
+    message.value=generated=data.message;language=selected;
   });
   dropdown.addEventListener('change',generate);
   host.querySelector('[data-generate]').addEventListener('click',generate);
@@ -56,15 +103,14 @@ function bindOperations(host,id) {
     if(!message.value.trim()) throw Error('กรุณากรอกข้อความก่อนยืนยัน');
     if(!await ask('ยืนยันการส่งงานแล้ว?','บันทึกสถานะหลังจากส่งข้อความให้ฝ่าย Operations ผ่านช่องทางของบริษัท'))return;
     await api(url,{method:'POST',body:{message:message.value,language}});
-    const data=await api(url+'?'+qs({language}));
-    host.querySelector('[data-sent-status]').textContent='ยืนยันส่งงานล่าสุด '+data.sent.sent_at+' UTC';
+    await reload();
     toast('บันทึกการยืนยันส่งงานแล้ว');
   }));
 }
 export async function openOperations(id,copyNow=false) {
   const data=await api(jobUrl(id)+'/operations');
   const drawer=showDrawer('ข้อความสั่งงาน Operations',operationsUI(id,data));
-  bindOperations(drawer,id);
+  bindOperations(drawer,id,data);
   if(copyNow){
     try {await copy(data.message);toast('คัดลอกข้อความแล้ว');}
     catch(error){drawer.querySelector('[data-message]').select();toast(error.message,true);}
@@ -72,7 +118,13 @@ export async function openOperations(id,copyNow=false) {
 }
 export async function operations(root,id) {
   const token=ctx.sequence;
-  if(!id){await lookup(root,'operations');return;}
+  if(!id){
+    root.innerHTML='<div data-lookup></div><div data-operation-queue></div>';
+    const {listing}=await import('./listing.js');
+    await Promise.all([lookup(root.querySelector('[data-lookup]'),'operations'),
+      listing(root.querySelector('[data-operation-queue]'),{scope:'operations'})]);
+    return;
+  }
   const [job,data]=await Promise.all([api(jobUrl(id)),api(jobUrl(id)+'/operations')]);
   if(token!==ctx.sequence||!root.isConnected)return;
   root.innerHTML='<section class="panel"><div class="section-head"><div><h2>'+html(job.data.jobCode)+'</h2><small>'+html(job.data.customer||'ยังไม่ระบุลูกค้า')+
@@ -80,7 +132,7 @@ export async function operations(root,id) {
     anchor('เลือกงานอื่น','list',linkTo('operations'));
   const panel=root.querySelector('.panel');
   panel.querySelector('[data-sent]').disabled=job.archived;
-  bindOperations(panel,id);
+  bindOperations(panel,id,data);
 }
 export async function templatesEditor() {
   const source=await api('/api/sop/templates');
@@ -123,12 +175,13 @@ export async function sop(root,id) {
   const url=jobUrl(id)+'/sop';
   const [job,data]=await Promise.all([api(jobUrl(id)),api(url)]);
   if(token!==ctx.sequence||!root.isConnected)return;
+  data.archived=data.archived||data.closed;
   root.innerHTML='<section class="panel"><div class="section-head"><div><h2>'+html(job.data.jobCode)+'</h2><small>'+
     html(job.data.customer||'ยังไม่ระบุลูกค้า')+'</small></div>'+typeBadge(data.service)+'</div>'+
     (data.tasks.length?'<strong data-progress-label></strong><progress class="progress" max="100" value="0" aria-label="ความคืบหน้า SOP"></progress>'+
     '<div data-tasks>'+tasksMarkup(data)+'</div>':empty('ยังไม่มี Checklist','ระบุประเภท Transport, Import หรือ Export เพื่อเลือกแม่แบบ'))+
     jobDocumentActions(id,'sop')+
-    '<div class="actions space-top">'+anchor('เลือกงานอื่น','list',linkTo('sop'))+
+    '<div class="actions space-top">'+anchor('เลือกงานอื่น','list',linkTo('sop'))+anchor('เปิด Operations','send',linkTo('operations',id))+
     (!job.archived?anchor('แก้ไขงานหรือแนบเอกสาร','edit',linkTo('entry',id)):'')+'</div></section>';
   if(!data.tasks.length)return;
   function progress() {
@@ -142,18 +195,22 @@ export async function sop(root,id) {
   progress();
   const save=async(form)=>{
     const check=form.querySelector('[data-task-check]');
+    const task=data.tasks.find(item=>String(item.step)===form.dataset.task);
     const submission=Object.fromEntries(new FormData(form));
     submission.service=data.service;
     const elements=[...form.querySelectorAll('input,select,textarea,button')];
     elements.forEach(element=>element.disabled=true);
     try {
       await api(url+'/'+form.dataset.task,{method:'PUT',body:submission});
-      const task=data.tasks.find(item=>String(item.step)===form.dataset.task);
       task.status=submission.status;
       check.checked=task.status==='Completed';
       form.querySelector('[data-task-status]').innerHTML=badge(task.status,task.status==='Completed'?'green':task.status==='In Progress'?'blue':'');
       progress();
       toast('บันทึกขั้นตอน SOP แล้ว');
+    } catch(error) {
+      form.elements.status.value=task.status;
+      check.checked=task.status==='Completed';
+      throw error;
     } finally {elements.forEach(element=>element.disabled=false);}
   };
   for(const form of root.querySelectorAll('[data-task]')){

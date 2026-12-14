@@ -8,7 +8,7 @@ from werkzeug.exceptions import BadRequest, Conflict, NotFound
 
 from services.database import encode, ensure_tasks
 from services.excel_service import check_mapping, default_mapping, map_row, sheets, tabular
-from services.jobs import identity, job_row, read_upload, store_document, validate
+from services.jobs import identity, job_row, operations_change_error, read_upload, store_document, validate
 from services.pdf_service import extract
 
 
@@ -89,6 +89,13 @@ def merged_items(old, new):
             positions[key] = len(rows)
             rows.append(item)
     return rows
+
+
+def update_fields(data, mapping, pdf):
+    changes = {key: value for key, value in data.items() if value != '' and key != 'items'}
+    if 'service' not in mapping and not pdf and data.get('service') == 'Unclassified':
+        changes.pop('service', None)
+    return changes
 
 
 def analyze(db, token, settings, commit=False, dataset='real'):
@@ -180,6 +187,10 @@ def analyze(db, token, settings, commit=False, dataset='real'):
                         match = next(iter(matched.values()))
                         if not match['archived']:
                             job_id, revision = match['id'], match['revision']
+                            previous = json.loads(job_row(db, job_id)['data'])
+                            error = operations_change_error(previous, update_fields(clean, mapping, pdf))
+                            if error:
+                                raise BadRequest(error)
                             review['status'] = 'update'
                 if review['status'] in ('ready', 'update'):
                     plans[row] = {'data': clean, 'raw': [raw], 'id': job_id, 'revision': revision}
@@ -218,9 +229,7 @@ def analyze(db, token, settings, commit=False, dataset='real'):
             previous = job_row(db, job_id)
             existing = json.loads(previous['data'])
             # Blank cells in an update leave the existing value intact.
-            changes = {k: v for k, v in data.items() if v != '' and k != 'items'}
-            if 'service' not in mapping and not pdf and data.get('service') == 'Unclassified':
-                changes.pop('service', None)
+            changes = update_fields(data, mapping, pdf)
             if data.get('items'):
                 changes['items'] = merged_items(existing.get('items'), data['items'])
             existing.update(changes, rawSource=source)
@@ -230,6 +239,8 @@ def analyze(db, token, settings, commit=False, dataset='real'):
             activity.append((job_id, 'import_update', previous['data']))
         else:
             data.update(id=job_id, source=sheet, rawSource=source)
+            if data.get('service') == 'Transport':
+                data['transportStatus'] = 'Pending'
             if pdf:
                 data['rawText'] = text
             inserts.append((job_id, encode(data)))
@@ -245,7 +256,7 @@ def analyze(db, token, settings, commit=False, dataset='real'):
             service = json.loads(job_row(db,job_id)['data']).get('service')
             if service in ('Import','Export'):
                 ensure_tasks(db,job_id,service)
-        result['job_ids'] = [job_id for job_id,_,_ in activity]
+    result['job_ids'] = [activity[0][0]]
     db.execute("""INSERT INTO import_history(file_name,checksum,sheet,total,inserted,updated,
         duplicates,invalid,skipped,errors) VALUES (?,?,?,?,?,?,?,?,?,?)""",
                (name, checksum, sheet, result['total'], result['inserted'], result['updated'],

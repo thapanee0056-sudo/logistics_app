@@ -126,7 +126,7 @@ class WorkspaceTest(unittest.TestCase):
         for step,status in ((1,'Completed'),(2,'Not Applicable')):
             self.body(self.client.put(path+f'/sop/{step}',json={'service':'Transport','status':status,
                       'owner':'Tester','task_date':'2025-06-05','note':'Reviewed','document_id':saved['documents'][0]['document_id']}))
-        self.assertEqual(self.body(self.client.get(path+'/sop'))['progress'],12)
+        self.assertEqual(self.body(self.client.get(path+'/sop'))['progress'],13)
         self.body(self.client.put('/api/sop/templates/Transport',json={'steps':['New template']}))
         self.assertEqual(len(self.body(self.client.get(path+'/sop'))['tasks']),9)
         restarted=create_app(self.db_path).test_client()
@@ -150,9 +150,10 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(result['rows'][0]['data']['shipment'],'000042')
         self.assertEqual((result['inserted'],result['grouped'],result['duplicates'],result['invalid']),(1,1,1,1))
         self.body(self.client.post(base+'/commit',json={**opts,'digest':'stale'}),409)
-        self.body(self.client.post(base+'/commit',json={**opts,'digest':result['digest']}))
+        saved_job = self.body(self.client.post(base+'/commit',json={**opts,'digest':result['digest']}))['job_ids'][0]
         self.body(self.client.post('/api/preview',data={'file':(io.BytesIO(content),'renamed.xlsx')}),409)
         saved=self.body(self.client.get('/api/jobs?hs=001102&scope=international'))['rows'][0]
+        self.assertEqual(saved['id'],saved_job)
         self.assertEqual(len(self.body(self.client.get(url(saved['id'])))['data']['items']),2)
         changed=[sheet[0],[42,'TEST-XLS-01','Updated Customer','2025-09-13','Import','02','001102','Updated B']]
         base,opts,result=self.preview(self.stage('updated.xlsx',xlsx(changed)),choices={'2':'update'})

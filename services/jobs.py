@@ -19,7 +19,12 @@ GROUPS = {
     'transport': {
         'delivery': 'D/O Number', 'route': 'Route Code', 'routeName': 'Route Name', 'carrier': 'บริษัทขนส่ง / สายส่ง',
         'origin': 'ต้นทาง', 'destination': 'ปลายทาง', 'plate': 'ทะเบียนรถ', 'driver': 'พนักงานขับรถ',
+        'driverCode': 'รหัสคนขับ',
         'productType': 'ประเภทสินค้า', 'quantity': 'จำนวนสินค้า', 'weight': 'น้ำหนัก (kg)',
+        'pickupAddress': 'ที่อยู่รับสินค้า', 'deliveryAddress': 'ที่อยู่ส่งสินค้า',
+        'vehicle_type': 'ประเภทรถ', 'driverPhone': 'เบอร์คนขับ', 'packages': 'จำนวนหีบห่อ',
+        'pickupDay': 'กำหนดรับสินค้า', 'pickedUpDay': 'วันที่รับสินค้าจริง',
+        'deliveredDay': 'วันที่ส่งสินค้าจริง', 'priority': 'ความเร่งด่วน',
         'deliveryDay': 'วันที่จัดส่ง', 'due': 'กำหนดคืนบิล', 'returned': 'วันที่รับบิล',
         'kpi': 'สถานะ KPI ต้นฉบับ', 'sourceDelay': 'จำนวนวันที่ล่าช้าต้นฉบับ', 'amount': 'มูลค่าเอกสาร',
         'penalty': 'ค่าปรับ', 'documentTerms': 'เงื่อนไขการคืนเอกสาร',
@@ -43,13 +48,24 @@ GROUPS = {
              'dutyAmount': 'Duty Amount', 'packages': 'Packages', 'weight': 'Weight (kg)', 'netWeight': 'Net Weight (kg)'},
 }
 FIELDS = set().union(*(group.keys() for key, group in GROUPS.items() if key != 'item'))
-DATES = {'day', 'deliveryDay', 'invoiceDay', 'due', 'returned', 'etd', 'eta', 'customsDay'}
+DATES = {'day', 'deliveryDay', 'invoiceDay', 'due', 'returned', 'etd', 'eta', 'customsDay',
+         'pickupDay', 'pickedUpDay', 'deliveredDay'}
 NUMBERS = set('quantity weight sourceDelay amount penalty packages netWeight cbm exchangeRate goodsValue freight insurance customsValue duty vat otherTax tax cost price extra'.split())
 ITEM_NUMBERS = {'quantity', 'unitPrice', 'value', 'dutyRate', 'dutyAmount', 'packages', 'weight', 'netWeight'}
-DOCUMENT_TYPES = ('Invoice', 'Packing List', 'Customs Declaration', 'B/L or AWB', 'Other', 'SOP Evidence')
+DOCUMENT_TYPES = ('Invoice', 'Packing List', 'Customs Declaration', 'B/L or AWB', 'Other', 'SOP Evidence', 'POD')
+OPERATIONS_STATES = ('Received', 'Assigned', 'In Progress', 'On Hold', 'Completed')
+OPERATIONS_PRIORITIES = ('Low', 'Normal', 'High', 'Urgent')
+OPERATIONS_FIELDS = {'operations_owner', 'operations_status', 'operations_due', 'operations_priority',
+                     'operations_received', 'operations_closed_at', 'handover_date', 'operations_id'}
+TRADE_STATES = {
+    'shipmentStatus': {'Booked': 'จองระวางแล้ว', 'Departed': 'ออกจากต้นทาง', 'In Transit': 'ระหว่างขนส่ง',
+                       'Arrived': 'ถึงปลายทาง', 'Delivered': 'ส่งมอบแล้ว', 'Cancelled': 'ยกเลิก'},
+    'customsStatus': {'Preparing': 'เตรียมเอกสาร', 'Submitted': 'ยื่นใบขนแล้ว', 'Under Review': 'กำลังตรวจสอบ',
+                      'On Hold': 'พักการตรวจปล่อย', 'Released': 'ตรวจปล่อยแล้ว', 'Cancelled': 'ยกเลิก'},
+}
 LEGACY = {'customerCode': 'ลูกค้า', 'po': 'PO Number', 'owner': 'ผู้รับผิดชอบ',
           'routeName': 'ชื่อRoute สายส่ง', 'invoiceDay': 'วันที่ Inv.', 'sourceDelay': 'จำนวนวันที่ล่าช้า',
-          'documentTerms': 'เงื่อนไขบิล', 'note': 'หมายเหตุเพิ่มเติม'}
+    'documentTerms': 'เงื่อนไขบิล', 'note': 'หมายเหตุเพิ่มเติม', 'driverCode': 'รหัสพนักงานขับรถ'}
 
 
 def number(value):
@@ -156,7 +172,8 @@ def validate(payload, strict=True):
         if not isinstance(values, dict) or len(values) > 500:
             raise BadRequest('รูปแบบข้อมูลเพิ่มเติมไม่ถูกต้อง')
         for key, value in values.items():
-            if key in FIELDS | {'id', 'service', 'items', 'checks', 'rawText', 'legacy', 'source', 'rawSource'}:
+            if key in FIELDS | TRADE_STATES.keys() | OPERATIONS_FIELDS | {'id', 'service', 'items', 'checks', 'rawText',
+                                                    'legacy', 'source', 'rawSource', 'linkedTransportId'}:
                 raise BadRequest('คีย์ข้อมูลเพิ่มเติมไม่ถูกต้อง')
             if not isinstance(value, str) or len(key) > 1024 or len(value) > 12000:
                 raise BadRequest('ข้อมูลเพิ่มเติมยาวเกินกำหนด')
@@ -187,6 +204,20 @@ def matches(db, job, exclude=''):
         [exclude, *args])]
 
 
+def operations_change_error(job, changes, closing=False):
+    if job.get('operations_closed_at'):
+        if any(field in changes and changes[field] != job.get(field)
+               for field in ('service', 'status', 'transportStatus')):
+            return 'งานปิดผ่าน Operations แล้ว'
+    elif not closing and (job.get('operations_received') or changes.get('operations_received')):
+        if job and 'service' in changes and changes['service'] != job.get('service'):
+            return 'งานที่รับเข้า Operations แล้วต้องใช้ประเภทงานเดิม'
+        if (str(changes.get('status', '')).strip().casefold() in {'close', 'closed', 'completed', 'เสร็จสิ้น'}
+                or changes.get('transportStatus') == 'Completed'):
+            return 'กรุณาปิดงานผ่าน Operations เพื่อตรวจสอบ SOP'
+    return None
+
+
 def write_job(db, changes, job_id=None, revision=None, action='edit', check_duplicate=True):
     previous = job_row(db, job_id) if job_id else None
     if previous and previous['archived']:
@@ -194,9 +225,16 @@ def write_job(db, changes, job_id=None, revision=None, action='edit', check_dupl
     if previous and revision != previous['revision']:
         raise Conflict('งานถูกแก้ไขแล้ว กรุณาเปิดข้อมูลล่าสุด')
     merged = json.loads(previous['data']) if previous else {}
+    error = operations_change_error(merged, changes, closing=action=='operations_closed')
+    if error:
+        raise Conflict(error)
     old_identity = identity(merged), merged.get('declaration')
     old_code = merged.get('jobCode')
     merged.update(changes)
+    if merged.get('service') == 'Transport' and (
+            not previous or {'pickupDay', 'deliveryDay', 'carrier', 'plate', 'driver', 'transportStatus'} & changes.keys()):
+        from services.transport import check_plan
+        check_plan(db, merged, job_id)
     code = merged.get('jobCode')
     if code and code != old_code:
         duplicate_code = db.execute(

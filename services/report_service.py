@@ -7,22 +7,32 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
 from werkzeug.exceptions import BadRequest
 
-from services.queries import KPI_LABELS, ordering, query, summary
+from services.queries import KPI_LABELS, ordering, query, sop_progress, summary
 
 REPORTS = {
+    'operations': ('Operations & SOP Report', [
+        ('jobCode','Job ID'), ('service','Type'), ('day','Job Date'), ('customer','Customer'),
+        ('shipment','Shipment'), ('invoice','Invoice'), ('operations_owner','Assignee'),
+        ('operations_due','Operations Due'), ('operations_priority','Priority'), ('operations_status','Operations Status'),
+        ('progress','SOP Progress (%)'),
+    ]),
     'transport': ('Transportation Report', [
         ('jobCode','Job ID'), ('day','Job Date'), ('shipment','Shipment'), ('delivery','D/O'),
         ('invoice','Invoice'), ('customer','Customer'), ('route','Route'), ('routeName','Route Name'),
         ('carrier','Carrier'), ('driver','Driver'), ('plate','Vehicle'), ('destination','Destination'),
         ('invoiceDay','Invoice Date'), ('due','Due Date'), ('returned','Return Date'),
-        ('delay','Delay (days)'), ('bill_status','Calculated KPI'), ('kpi','Source KPI'),
-        ('penalty','Penalty (THB)'), ('status','Job Status'),
+        ('delay','Delay (days)'), ('overdue_days','Overdue (days)'), ('bill_status','Calculated KPI'), ('kpi','Source KPI'),
+        ('penalty','Penalty (THB)'), ('transportStatus','Transport Status'), ('status','Source Status'),
+        ('pickupDay','Scheduled Pickup'), ('deliveryDay','Scheduled Delivery'), ('priority','Priority'),
+        ('price','Service Revenue (THB)'), ('cost','Service Cost (THB)'), ('profit','Gross Profit (THB)'),
     ]),
     'international': ('Import & Export Report', [
         ('jobCode','Job ID'), ('day','Job Date'), ('service','Type'), ('shipment','Shipment'), ('invoice','Invoice'),
         ('customer','Customer'), ('originCountry','Origin'), ('destinationCountry','Destination'),
         ('mode','Mode'), ('incoterm','Incoterms'), ('declaration','Declaration'), ('hs','HS Codes'),
-        ('customsValue','Customs Value'), ('duty','Duty'), ('vat','VAT'), ('tax','Total Tax'),
+        ('etd','ETD'), ('eta','ETA'), ('shipmentStatus','Shipment Status'), ('customsStatus','Customs Status'),
+        ('weight','Gross Weight (kg)'), ('netWeight','Net Weight (kg)'), ('packages','Packages'), ('packageUnit','Package Unit'),
+        ('customsValue','Customs Value'), ('duty','Duty'), ('vat','VAT'), ('otherTax','Other Tax'), ('tax','Total Tax'),
         ('taxCurrency','Tax Currency'), ('status','Job Status'),
     ]),
     'sales': ('Sales Report', [
@@ -33,7 +43,9 @@ REPORTS = {
     ]),
 }
 METRICS = {
-    'transport': {'documents':'Rows', 'shipments':'Distinct shipments', 'customers':'Customers',
+    'operations': {'documents':'Rows', 'shipments':'Distinct shipments'},
+    'transport': {'documents':'Rows', 'shipments':'Distinct shipments', 'transport_jobs':'Tracked transport jobs',
+                  'revenue':'Service Revenue (THB)', 'cost':'Service Cost (THB)', 'profit':'Gross Profit (THB)', 'customers':'Customers',
                   'carriers':'Carriers', 'vehicles':'Vehicles', 'bills':'Distinct transport invoices',
                   'unidentified_bill_rows':'Rows without an invoice number', 'on_time':'On-time bills', 'late':'Late bills',
                   'waiting':'Waiting', 'overdue':'Overdue', 'missing':'Missing dates',
@@ -62,11 +74,18 @@ def details(db, args, job_ids=()):
     if scope == 'transport':
         meta.append(('Bill return reference', params['reference']))
     filters = ('q','service','customer','carrier','status','shipment','invoice','route','driver','plate',
-               'country','mode','incoterm','declaration','hs','bill','penalty','margin','archived')
+               'country','mode','incoterm','declaration','hs','bill','penalty','margin','archived','transportStatus','plan_day',
+               'shipmentStatus','customsStatus','operations_status','operations_owner','operations_priority')
     if job_ids:
         meta.append(('Selection',f'{len(job_ids)} requested / {stats["documents"]} matching jobs'))
     meta.append(('Filters', ', '.join(f'{key}={args[key]}' for key in (*filters, 'group') if args.get(key)) or 'All'))
     meta.extend((label, stats[key]) for key,label in METRICS[scope].items())
+    if scope == 'operations':
+        meta.extend((label, stats[source][field]) for source, field, label in (
+            ('operations','closed','Operations completed'), ('operations','overdue','Operations overdue'),
+            ('sop','started','SOP checklists started'), ('sop','done','SOP steps completed'),
+            ('sop','applicable','Applicable SOP steps'),
+        ))
     if scope == 'international':
         for currency in stats['customs']:
             meta.extend((f'{key} ({currency["currency"] or "currency unspecified"})', currency[key])
@@ -82,7 +101,9 @@ def details(db, args, job_ids=()):
         for row in grouped['records']:
             values = ', '.join(f'{key}={value}' for key,value in row.items() if key != 'label' and value is not None)
             meta.append((f"{grouped['label']} / {row['label'] if row['label'] not in ('',None) else 'Unspecified'}", values))
-    records = db.execute(cte + 'SELECT * FROM selected' + ordering(args, allow_progress=False), params)
+    columns_sql = f'*, {sop_progress()} AS progress' if scope == 'operations' else '*'
+    records = db.execute(cte + f' SELECT {columns_sql} FROM selected' +
+                         ordering(args, allow_progress=scope == 'operations'), params)
     report = []
     for row in records:
         values = dict(row)
