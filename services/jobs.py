@@ -13,7 +13,7 @@ from services.database import TYPES, encode
 GROUPS = {
     'general': {
         'jobCode': 'Job ID', 'day': 'วันที่รับงาน', 'customerCode': 'รหัสลูกค้า', 'customer': 'ชื่อลูกค้า',
-        'contact': 'ผู้ติดต่อ', 'phone': 'เบอร์โทรศัพท์', 'email': 'Email', 'shipment': 'Shipment Number',
+        'companyName': 'บริษัทผู้ออกเอกสาร', 'contact': 'ผู้ติดต่อ', 'phone': 'เบอร์โทรศัพท์', 'email': 'Email', 'shipment': 'Shipment Number',
         'invoice': 'Invoice Number', 'invoiceDay': 'วันที่ Invoice', 'po': 'PO Number', 'owner': 'ผู้รับผิดชอบ', 'status': 'สถานะงาน',
     },
     'transport': {
@@ -28,7 +28,7 @@ GROUPS = {
         'declaration': 'Declaration Number', 'originCountry': 'ประเทศต้นทาง', 'destinationCountry': 'ประเทศปลายทาง',
         'loadingPort': 'Port of Loading', 'dischargePort': 'Port of Discharge', 'airport': 'Airport',
         'mode': 'Transport Mode', 'incoterm': 'Incoterms 2020', 'namedPlace': 'Named Place',
-        'paymentTerms': 'Payment Terms', 'hawb': 'HAWB / HBL', 'mawb': 'MAWB / MBL', 'flight': 'Flight Number / Vessel Name',
+        'paymentTerms': 'Payment Terms', 'hawb': 'HAWB / HBL', 'mawb': 'MAWB / MBL', 'billOfLading': 'Bill of Lading', 'flight': 'Flight Number / Vessel Name',
         'booking': 'Booking Reference', 'etd': 'ETD', 'eta': 'ETA', 'customsDay': 'วันที่นำเข้า / ส่งออก',
         'packages': 'จำนวนหีบห่อ', 'packageUnit': 'Package Unit', 'weight': 'Gross Weight (kg)', 'netWeight': 'Net Weight (kg)',
         'cbm': 'CBM', 'currency': 'Currency สินค้า', 'taxCurrency': 'Currency มูลค่าศุลกากร / ภาษี',

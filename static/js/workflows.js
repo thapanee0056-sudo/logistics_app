@@ -1,4 +1,4 @@
-import {$,anchor,api,ask,badge,button,copy,ctx,debounce,empty,fmt,html,icon,jobUrl,linkTo,qs,safe,showDrawer,skeleton,toast,typeBadge} from './ui.js';
+import {$,anchor,api,ask,badge,button,copy,ctx,debounce,empty,fmt,html,icon,jobDocumentActions,jobUrl,linkTo,qs,safe,showDrawer,skeleton,toast,typeBadge} from './ui.js';
 
 async function lookup(root,page) {
   root.innerHTML='<section class="panel"><div class="field-grid"><label>ค้นหางาน<input type="search" data-job-search placeholder="Job ID, Shipment, Invoice หรือลูกค้า"></label>'+
@@ -30,6 +30,7 @@ function operationsUI(jobId,result) {
       ' · '+html(result.handover.status||'—')+(result.handover.date?' · '+html(result.handover.date):'')+'</p>':'')+
     '<p class="notice" data-sent-status>'+(result.sent?'ยืนยันส่งงานล่าสุด '+html(result.sent.sent_at)+' UTC':'ยังไม่ได้ยืนยันการส่งงาน')+'</p>'+
     (result.sent?'<details class="subpanel"><summary>ข้อความที่ยืนยันส่งล่าสุด</summary><pre class="source">'+html(result.sent.message)+'</pre></details>':'')+
+    jobDocumentActions(jobId,'operations')+
     '<div class="actions space-top">'+anchor('เปิดหน้า Operations','send',linkTo('operations',jobId))+'</div>';
 }
 function bindOperations(host,id) {
@@ -126,6 +127,7 @@ export async function sop(root,id) {
     html(job.data.customer||'ยังไม่ระบุลูกค้า')+'</small></div>'+typeBadge(data.service)+'</div>'+
     (data.tasks.length?'<strong data-progress-label></strong><progress class="progress" max="100" value="0" aria-label="ความคืบหน้า SOP"></progress>'+
     '<div data-tasks>'+tasksMarkup(data)+'</div>':empty('ยังไม่มี Checklist','ระบุประเภท Transport, Import หรือ Export เพื่อเลือกแม่แบบ'))+
+    jobDocumentActions(id,'sop')+
     '<div class="actions space-top">'+anchor('เลือกงานอื่น','list',linkTo('sop'))+
     (!job.archived?anchor('แก้ไขงานหรือแนบเอกสาร','edit',linkTo('entry',id)):'')+'</div></section>';
   if(!data.tasks.length)return;

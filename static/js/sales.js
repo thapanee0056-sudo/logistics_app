@@ -1,4 +1,4 @@
-import {$,anchor,api,ask,button,ctx,datasetUrl,empty,fmt,html,icon,jobUrl,linkTo,qs,safe,showDrawer,skeleton,toast,typeBadge,types} from './ui.js';
+import {$,anchor,api,ask,attachmentLink,button,ctx,empty,fmt,html,icon,jobDocumentActions,jobUrl,linkTo,qs,safe,showDrawer,skeleton,toast,typeBadge,types} from './ui.js';
 import {openOperations} from './workflows.js';
 
 const origins=['EXW','FCA','CPT','CIP','DAP','DPU','DDP','FAS','FOB','CFR','CIF'];
@@ -105,7 +105,8 @@ async function manual(root,id) {
     fieldsPanel('ข้อมูลค่าบริการ',formFields(ctx.config.groups.financial,draft)+'<p class="notice" data-finance></p>')+
     showLegacy+
     fieldsPanel('เอกสารแนบ','<div class="field-grid">'+documentOptions()+'</div>'+
-      (job?.documents.length?'<div class="file-links space-top">'+job.documents.map(doc=>'<a href="'+html(datasetUrl('/api/documents/'+doc.document_id))+'">'+html(doc.category+' · '+doc.name)+'</a>').join('')+'</div>':''))+
+      (job?.documents.length?'<div class="file-links space-top">'+job.documents.map(attachmentLink).join('')+'</div>':''))+
+    (job&&['Import','Export'].includes(draft.service)?jobDocumentActions(id,draft.service==='Import'?'import-declaration':'export-declaration'):'')+
     '<div class="actions"><button type="submit" class="btn primary" name="intent" value="save">'+icon('check')+'บันทึกงานขาย</button>'+
     '<button type="submit" class="btn secondary" name="intent" value="operations">'+icon('send')+'บันทึกและสร้างคำสั่งงาน Operations</button>'+
     button('ล้างฟอร์ม','refresh','data-clear')+(job?anchor('ยกเลิกการแก้ไข','x',linkTo('sales')):'')+

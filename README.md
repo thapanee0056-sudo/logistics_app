@@ -72,6 +72,14 @@ py -m services.demo_seed
 
 SHA-256 ของคู่ ID และ JSON ก่อนและหลัง Migration คือ 6224e5bb8ec6d052236e9de67418791687a8d096d5bf773b15d9f8eb612913f4
 
+## Advanced PDF Export
+
+- เปิดงานนำเข้าและส่งออกเพื่อดูตัวอย่างหรือสร้าง **Import / Export Declaration Draft** เปิดหน้า Operations หรือ SOP ของงานเพื่อสร้าง **Operations Job Order** และ **SOP Checklist Report**
+- ใช้เมนู **ส่งออก** ในหน้ารายงานขนส่งและยอดขาย เลือก **ตามตัวกรอง**, **ที่เลือก** หรือ **ทั้งหมดในหมวดนี้** แล้วเลือกดูตัวอย่าง สร้าง PDF, Export Excel, Export CSV หรือพิมพ์ การเลือกรายการส่งออกจากตารางรองรับสูงสุด 100 งานต่อครั้ง ส่วนการส่งออกตามตัวกรองหรือทั้งหมดรวมทุกหน้า
+- PDF ใช้ A4 แนวตั้งสำหรับเอกสารรายงานต่อหนึ่งงาน และ A4 แนวนอนสำหรับรายงานรวม หัวตารางแสดงซ้ำเมื่อรายการต่อหลายหน้า และแสดงเลขหน้า เอกสาร Demo มีป้าย SAMPLE — FOR DEMONSTRATION ONLY ส่วนใบขนฉบับร่างทุกฉบับมี DRAFT — NOT AN OFFICIAL CUSTOMS DECLARATION
+- PDF เปิดให้เลือกและคัดลอกข้อความได้ พร้อมฝัง Leelawadee UI จาก Windows เครื่องนี้ ถ้าใช้เครื่องที่ไม่มีฟอนต์นี้ให้กำหนด LOGISTICS_PDF_FONT เป็นไฟล์ฟอนต์ไทยที่ใช้งานได้ การอ่านกลับของเครื่องหมายไทยได้รับการทดสอบกับฟอนต์ Windows ที่ติดตั้งในเครื่องนี้
+- **ดาวน์โหลด PDF ต้นฉบับ** อยู่ในส่วนเอกสารแนบ การสร้าง PDF ใหม่ใช้ข้อมูลที่บันทึกแล้วและไม่เพิ่มเอกสารแนบ หากไม่มีข้อมูลในฐาน ระบบเว้นช่องนั้นไว้
+
 ## การนำเข้าใบขนสินค้า PDF
 
 เลือกโหมด Real Data หรือ Demo Data ก่อนเปิด **บันทึกงานขาย → นำเข้าข้อมูลจากไฟล์** หลังอัปโหลด PDF ระบบเปิดฟอร์ม Preview พร้อมข้อมูลที่อ่านได้และรายการสินค้าจากทุกหน้า แก้ไขฟอร์มแล้วกด **อัปเดตตัวอย่าง** จากนั้นกด **ยืนยันนำเข้า** หน้าผลลัพธ์มีลิงก์ไปยังงานขาย Operations และ SOP ไฟล์ต้นฉบับดาวน์โหลดจากรายละเอียดงานได้
@@ -121,7 +129,7 @@ py -m unittest discover -s tests -v
 | services/database.py | เปิด SQLite, SQLite Backup และตรวจความสมบูรณ์ Migration |
 | services/jobs.py, services/queries.py | ฟิลด์งาน, Validation, ตัวกรองและสรุป SQL |
 | services/imports.py, services/excel_service.py, services/pdf_service.py | Preview, การจับคู่, ตรวจซ้ำ และยืนยันนำเข้า |
-| services/report_service.py | XLSX, CSV, PDF และข้อมูลหน้าพิมพ์ |
+| services/report_service.py, services/document_export.py | XLSX, CSV, แบบเอกสาร PDF A4 และหน้าพิมพ์ |
 | templates/, static/ | หน้าระบบและไฟล์ UI |
 | tests/test_workspace.py | ชุดทดสอบบนฐานข้อมูลสำเนา |
 

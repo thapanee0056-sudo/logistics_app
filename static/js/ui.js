@@ -70,6 +70,18 @@ export function button(label, symbol, attrs='', variant='secondary') {
 export function anchor(label, symbol, url, variant='secondary', attrs='') {
   return '<a class="btn '+variant+'" href="'+html(url)+'" '+attrs+'>'+(symbol?icon(symbol):'')+html(label)+'</a>';
 }
+export function jobDocumentActions(id,kind) {
+  const url='/reports/jobs/'+encodeURIComponent(id)+'/'+kind;
+  return '<div class="actions space-top" aria-label="เอกสารจากระบบ">'+
+    anchor('ดูตัวอย่างเอกสาร','eye',datasetUrl(url+'?view=preview'),'secondary','target="_blank" rel="noopener"')+
+    anchor('สร้าง PDF','file',datasetUrl(url+'?view=pdf'))+
+    anchor('พิมพ์','file',datasetUrl(url+'?view=print'),'secondary','target="_blank" rel="noopener"')+'</div>';
+}
+export function attachmentLink(doc) {
+  const isPdf=/\.pdf$/i.test(doc.name);
+  const label=isPdf?'ดาวน์โหลด PDF ต้นฉบับ · '+doc.name:doc.category+' · '+doc.name;
+  return '<a href="'+html(datasetUrl('/api/documents/'+doc.document_id))+'">'+html(label)+'</a>';
+}
 export function actionIcon(label, symbol, attrs='') {
   return '<button type="button" class="icon-button" aria-label="'+html(label)+'" title="'+html(label)+'" '+attrs+'>'+icon(symbol)+'</button>';
 }

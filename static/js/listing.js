@@ -1,4 +1,4 @@
-import {$,actionIcon,anchor,api,ask,badge,button,ctx,currencyTotal,datasetUrl,dateText,debounce,empty,fmt,html,icon,jobUrl,linkTo,qs,rowsLabel,safe,showDrawer,skeleton,today,toast,typeBadge,types} from './ui.js';
+import {$,actionIcon,anchor,api,attachmentLink,ask,badge,button,ctx,currencyTotal,datasetUrl,dateText,debounce,empty,fmt,html,icon,jobDocumentActions,jobUrl,linkTo,qs,rowsLabel,safe,showDrawer,skeleton,today,toast,typeBadge,types} from './ui.js';
 import {cards} from './dashboard.js';
 
 const LABELS={id:'ID',jobCode:'Job ID',day:'วันที่',shipment:'Shipment',invoice:'Invoice',customer:'ลูกค้า',service:'ประเภทงาน',
@@ -111,17 +111,26 @@ function cell(row,key) {
   if(key==='jobCode') return '<button type="button" class="link-button" data-detail="'+html(row.id)+'">'+html(row[key])+'</button>';
   return html(valueText(key,row[key]));
 }
-function exportMenu(query,report) {
-  const types=report?[['xlsx','Excel (.xlsx)'],['csv','CSV'],['pdf','PDF'],['print','พิมพ์รายงาน']]:[['xlsx','Excel (.xlsx)'],['csv','CSV']];
-  return '<details class="menu"><summary class="btn secondary">'+icon('import')+' ส่งออก '+icon('down')+'</summary><div class="menu-popover">'+
-    types.map(([kind,label])=>'<a href="'+html(datasetUrl('/reports/'+kind+'?'+query))+'" '+(kind==='print'?'target="_blank" rel="noopener"':'')+'>'+html(label)+'</a>').join('')+
+function exportMenu(state,filtered,all) {
+  const query=new URLSearchParams(qs(state.exportScope==='all'?all:filtered));
+  if(state.exportScope==='selected') {
+    state.selected.forEach(id=>query.append('job',id));
+  }
+  const types=[['preview','ดูตัวอย่างเอกสาร'],['pdf','สร้าง PDF'],['xlsx','Export Excel'],['csv','Export CSV'],['print','พิมพ์รายงาน']];
+  const modes=[['filtered','ตามตัวกรอง'],['selected','ที่เลือก ('+fmt(state.selected.size)+')'],['all','ทั้งหมดในหมวดนี้']];
+  return '<details class="menu" data-export-menu><summary class="btn secondary">'+icon('import')+' ส่งออก '+icon('down')+'</summary><div class="menu-popover">'+
+    '<label class="control">ช่วงข้อมูล<select data-export-scope>'+
+    modes.map(([key,label])=>'<option value="'+key+'" '+(key===state.exportScope?'selected ':'')+
+      (key==='selected'&&!state.selected.size?'disabled':'')+'>'+html(label)+'</option>').join('')+'</select></label>'+
+    types.map(([kind,label])=>'<a href="'+html(datasetUrl('/reports/'+kind+'?'+query))+'" '+
+      (['print','preview'].includes(kind)?'target="_blank" rel="noopener"':'')+'>'+html(label)+'</a>').join('')+
     '</div></details>';
 }
 function colMenu(all,columns) {
   return '<details class="menu"><summary class="btn secondary">'+icon('columns')+' คอลัมน์</summary><div class="menu-popover">'+
     all.map(name=>'<label><input type="checkbox" data-column="'+name+'" '+(columns.includes(name)?'checked':'')+'>'+html(LABELS[name])+'</label>').join('')+'</div></details>';
 }
-function table(data,state,cols,all,query,report,archived) {
+function table(data,state,cols,all,filtered,allQuery,archived) {
   const count=Math.max(1,Math.ceil(data.total/data.size));
   const heading=cols.map(key=>{
     const active=state.sort===key;
@@ -130,7 +139,7 @@ function table(data,state,cols,all,query,report,archived) {
     return '<th scope="col" '+(active?'aria-sort="'+(state.dir==='asc'?'ascending':'descending')+'"':'')+'>'+
       (sortable?'<button type="button" class="sort" data-sort="'+key+'">'+html(LABELS[key])+icon(symbol)+'</button>':html(LABELS[key]))+'</th>';
   }).join('');
-  const rows=data.rows.map(row=>'<tr>'+cols.map(key=>'<td title="'+html(valueText(key,row[key]))+'">'+cell(row,key)+'</td>').join('')+
+  const rows=data.rows.map(row=>'<tr><td><input type="checkbox" data-select-job="'+html(row.id)+'" aria-label="เลือกงาน '+html(row.jobCode)+'" '+(state.selected.has(row.id)?'checked':'')+'></td>'+cols.map(key=>'<td title="'+html(valueText(key,row[key]))+'">'+cell(row,key)+'</td>').join('')+
     '<td><div class="actions">'+actionIcon('ดูรายละเอียด','eye','data-detail="'+html(row.id)+'"')+
     (archived?actionIcon('กู้คืนงาน','refresh','data-restore="'+html(row.id)+'"'):
     '<a class="icon-button" aria-label="แก้ไข" title="แก้ไข" href="'+html(linkTo('entry',row.id))+'">'+icon('edit')+'</a>'+
@@ -142,8 +151,8 @@ function table(data,state,cols,all,query,report,archived) {
     '<span>'+fmt(data.page)+' / '+fmt(count)+'</span>'+button('ถัดไป','right','data-page="'+(data.page+1)+'" '+(data.page>=count?'disabled':''),'secondary small')+
     '<select aria-label="แถวต่อหน้า" data-size>'+[25,50,100].map(n=>'<option '+(n===data.size?'selected':'')+' value="'+n+'">'+n+' / หน้า</option>').join('')+
     '</select></div></div>';
-  return '<section class="panel table-card"><div class="table-meta"><strong>'+fmt(data.total)+' รายการ</strong><div class="actions">'+colMenu(all,cols)+exportMenu(query,report)+'</div></div>'+
-    (rows?'<div class="table-scroll"><table><thead><tr>'+heading+'<th scope="col">จัดการ</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
+  return '<section class="panel table-card"><div class="table-meta"><strong>'+fmt(data.total)+' รายการ</strong><div class="actions">'+colMenu(all,cols)+exportMenu(state,filtered,allQuery)+'</div></div>'+
+    (rows?'<div class="table-scroll"><table><thead><tr><th scope="col">เลือก</th>'+heading+'<th scope="col">จัดการ</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
       empty(state.service==='Export'?'ยังไม่มีงานส่งออก':'ไม่พบรายการ',state.service==='Export'?'งานส่งออกจะแสดงที่นี่เมื่อมีข้อมูลที่บันทึกไว้':'ลองเปลี่ยนตัวกรองหรือเพิ่มงานในหน้าบันทึกงานขาย'))+pagination+'</section>';
 }
 function groupDetails(label, fields,data) {
@@ -162,7 +171,7 @@ export async function openJob(id,refresh=()=>{}) {
     data.items.map(item=>'<tr>'+Object.keys(groups.item).map(key=>'<td>'+html(item[key]??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></section>':
     data.items?'<section class="subpanel"><h3>รายการสินค้าเดิม</h3>'+html(data.items)+'</section>':'';
   const documents='<section class="subpanel"><h3>เอกสารแนบ</h3><div class="file-links">'+
-    (job.documents.length?job.documents.map(doc=>'<a href="'+html(datasetUrl('/api/documents/'+doc.document_id))+'">'+html(doc.category+' · '+doc.name)+'</a>').join('')+
+    (job.documents.length?job.documents.map(attachmentLink).join('')+
       anchor('ดาวน์โหลดเอกสารทั้งหมด','import',datasetUrl(jobUrl(id)+'/documents')):'<p class="muted">ยังไม่มีเอกสารแนบ</p>')+'</div></section>';
   const activity=job.activity.length?'<section class="subpanel"><h3>ประวัติกิจกรรมล่าสุด</h3><div class="event-list">'+
     job.activity.map(event=>'<small>'+html(actionMap[event.action]||event.action)+' · '+html(event.at)+' UTC</small>').join('')+'</div></section>':'';
@@ -170,9 +179,10 @@ export async function openJob(id,refresh=()=>{}) {
     (job.archived?button('กู้คืน','refresh','data-archive'):
       anchor('แก้ไข','edit',linkTo('entry',id),'primary')+anchor('SOP','clipboard',linkTo('sop',id))+
       button('Copy Operations','copy','data-detail-ops')+button('เก็บเข้าคลัง','archive','data-archive','danger'))+'</div>'+
+    (trade?jobDocumentActions(id,data.service==='Import'?'import-declaration':'export-declaration'):'')+
     groupDetails('ข้อมูลทั่วไป',groups.general,data)+
     (data.service==='Transport'?groupDetails('การขนส่ง',groups.transport,data):trade?
-      groupDetails('ข้อมูลการขนส่งและ Incoterms',withFields(['originCountry','destinationCountry','mode','loadingPort','dischargePort','airport','incoterm','namedPlace','paymentTerms','hawb','mawb','flight','booking','etd','eta','packages','packageUnit','weight','netWeight','cbm']),data)+
+      groupDetails('ข้อมูลการขนส่งและ Incoterms',withFields(['originCountry','destinationCountry','mode','loadingPort','dischargePort','airport','incoterm','namedPlace','paymentTerms','hawb','mawb','billOfLading','flight','booking','etd','eta','packages','packageUnit','weight','netWeight','cbm']),data)+
       groupDetails('ใบขนสินค้า ภาษีและอากร',withFields(['declaration','customsDay','currency','taxCurrency','exchangeRate','goodsValue','freight','insurance','customsValue','duty','vat','otherTax','tax']),data):'')+
     itemRows+groupDetails('ข้อมูลค่าบริการ',groups.financial,data)+documents+
     (Object.keys(job.legacy).length?'<details class="subpanel"><summary>ข้อมูลจากระบบเดิม</summary>'+groupDetails('ข้อมูลต้นทาง',Object.fromEntries(Object.keys(job.legacy).map(key=>[key,key||'คอลัมน์ไม่มีชื่อ'])),job.legacy)+'</details>':'')+
@@ -228,7 +238,7 @@ function summaryCards(stats,scope) {
 }
 export async function listing(root,{scope='sales',report=false,archived=false,unclassified=false,finance=false,stateKey=ctx.page}={}) {
   const token=ctx.sequence;
-  const state=states[stateKey]||={sort:'day',dir:'desc',size:25,page:1,filters:{},hidden:[],service:unclassified?'Unclassified':''};
+  const state=states[stateKey]||={sort:'day',dir:'desc',size:25,page:1,filters:{},hidden:[],selected:new Set(),exportScope:'filtered',service:unclassified?'Unclassified':''};
   const columns=COLUMNS[finance?'finance':scope];
   const options=await (ctx.options||Promise.resolve({}));
   if(token!==ctx.sequence||!root.isConnected) return;
@@ -244,9 +254,13 @@ export async function listing(root,{scope='sales',report=false,archived=false,un
     page:state.page,size:state.size,sort:state.sort,dir:state.dir});
   const repaint=()=>{
     if(!current) return;
-    const open=results.querySelector('details.menu[open] summary')?.textContent?.includes('คอลัมน์');
-    results.innerHTML=table(current,state,columns.filter(col=>!state.hidden.includes(col)),columns,qs(queryArgs()),report,archived);
-    if(open) results.querySelector('details.menu').open=true;
+    const exportOpen=Boolean(results.querySelector('[data-export-menu][open]'));
+    const columnsOpen=Boolean(results.querySelector('details.menu[open]:not([data-export-menu])'));
+    const all={scope,service:state.service,archived:archived?1:undefined,
+      reference:state.filters.reference,group:state.filters.group,sort:state.sort,dir:state.dir};
+    results.innerHTML=table(current,state,columns.filter(col=>!state.hidden.includes(col)),columns,queryArgs(),all,archived);
+    results.querySelector('[data-export-menu]').open=exportOpen;
+    results.querySelector('details.menu:not([data-export-menu])').open=columnsOpen;
   };
   const refresh=safe(async (withMetrics=false)=>{
     controller?.abort();
@@ -268,8 +282,13 @@ export async function listing(root,{scope='sales',report=false,archived=false,un
       throw error;
     } finally {if(!signal.aborted) results.removeAttribute('aria-busy');}
   });
-  bindFilters(root,filters=>{state.filters=filters;state.page=1;refresh(true);});
+  const resetSelected=()=>{
+    state.selected.clear();
+    if(state.exportScope==='selected')state.exportScope='filtered';
+  };
+  bindFilters(root,filters=>{resetSelected();state.filters=filters;state.page=1;refresh(true);});
   root.querySelectorAll('[data-trade]').forEach(tab=>tab.addEventListener('click',()=>{
+    resetSelected();
     state.service=tab.dataset.trade;
     state.page=1;
     for(const choice of root.querySelectorAll('[data-trade]')){
@@ -281,6 +300,22 @@ export async function listing(root,{scope='sales',report=false,archived=false,un
   }));
   results.addEventListener('change',safe(async event=>{
     const {dataset,value,checked}=event.target;
+    if('exportScope' in dataset){
+      state.exportScope=value;
+      repaint();
+      results.querySelector('[data-export-scope]').focus();
+    }
+    if(dataset.selectJob){
+      if(checked&&state.selected.size>=100){
+        event.target.checked=false;
+        throw Error('เลือกส่งออกได้สูงสุด 100 งานต่อครั้ง');
+      }
+      if(checked)state.selected.add(dataset.selectJob);
+      else state.selected.delete(dataset.selectJob);
+      state.exportScope=state.selected.size?'selected':'filtered';
+      repaint();
+      [...results.querySelectorAll('[data-select-job]')].find(input=>input.dataset.selectJob===dataset.selectJob)?.focus();
+    }
     if('size' in dataset){state.size=Number(value);state.page=1;await refresh();}
     if(dataset.column) {
       if(!checked && state.hidden.length===columns.length-1){event.target.checked=true;return;}

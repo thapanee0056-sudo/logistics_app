@@ -8,6 +8,8 @@ from services.customs_layout import (amount, cells, clean_text, printed_date, sh
 from services.jobs import DATES, NUMBERS
 
 LABELS = {
+    'companyName': r'Issuing Company|บริษัทผู้ออกเอกสาร',
+    'billOfLading': r'Bill of Lading(?:\s*(?:No\.?|Number))?|B/L(?:\s*No\.?)?',
     'jobCode': r'Job ID|เลขที่งาน', 'day': r'Job received|วันที่รับงาน',
     'customerCode': r'Customer ID|รหัสลูกค้า', 'shipment': r'Shipment(?: No\.?| Number)?|เลข Shipment',
     'status': r'(?:Job )?Status|สถานะงาน',
@@ -32,6 +34,8 @@ LABELS = {
     'etd': r'ETD', 'eta': r'ETA', 'customsDay': r'Declaration Date|วันที่ใบขน|วันนำเข้า|วันส่งออก',
 }
 ITEM_LABELS = {
+    'companyName': r'Issuing Company|บริษัทผู้ออกเอกสาร',
+    'billOfLading': r'Bill of Lading(?:\s*(?:No\.?|Number))?|B/L(?:\s*No\.?)?',
     'jobCode': r'Job ID|เลขที่งาน', 'day': r'Job received|วันที่รับงาน',
     'customerCode': r'Customer ID|รหัสลูกค้า', 'shipment': r'Shipment(?: No\.?| Number)?|เลข Shipment',
     'status': r'(?:Job )?Status|สถานะงาน',

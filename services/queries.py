@@ -31,7 +31,7 @@ def key(name):
     return f"json_extract(j.data,'$.{name}')"
 
 
-def query(args):
+def query(args, job_ids=()):
     scope = args.get('scope', 'sales')
     allowed = SCOPES.get(scope)
     service = args.get('service', '')
@@ -39,6 +39,13 @@ def query(args):
         raise BadRequest('ประเภทงานหรือตัวกรองไม่ถูกต้อง')
     params = {'archived': int(args.get('archived') == '1')}
     conditions = ['j.archived=:archived']
+    if job_ids:
+        placeholders = []
+        for index, job_id in enumerate(job_ids):
+            name = f'job_id_{index}'
+            params[name] = job_id
+            placeholders.append(':'+name)
+        conditions.append('j.id IN ('+','.join(placeholders)+')')
     services = (service,) if service else allowed
     if services != TYPES:
         for index, category in enumerate(services):
@@ -193,8 +200,8 @@ def grouping(db, args, cte, params, limit=None):
     return {'label':label,'records':records}
 
 
-def summary(db, args, charts=False, group_limit=25):
-    cte, params = query(args)
+def summary(db, args, charts=False, group_limit=25, job_ids=()):
+    cte, params = query(args,job_ids)
     sql = """SELECT count(*) documents,count(DISTINCT nullif(shipment,'')) shipments,
       min(date(day)) first_day,max(date(day)) last_day,
       count(*) FILTER (WHERE service='Transport') transport,

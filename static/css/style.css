@@ -198,5 +198,13 @@ pre.source{overflow:auto;max-height:210px;white-space:pre-wrap;overflow-wrap:any
 @media(max-width:600px){.page-head{align-items:flex-start;flex-direction:column;margin-bottom:14px}.page-head h1{font-size:24px}.workspace-label{display:none}.kpi-grid,.primary-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.kpi,.kpi.primary-kpi{padding:9px;min-height:82px}.kpi.primary-kpi b{font-size:24px}.kpi b{font-size:21px}.kpi b.na{font-size:13px}.kpi-icon{right:7px;top:7px;width:24px;height:24px}.kpi-icon svg{width:14px;height:14px}.kpi-label{font-size:11px;padding-right:23px}.charts{grid-template-columns:minmax(0,1fr)}.filter-row,.extra-filters,.field-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-row{display:grid}.filter-row .search-field,.filter-row .filter-actions{grid-column:1/-1}.task-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:11px}.table-card{padding:0}.drawer{border-radius:0}}
 @media(max-width:360px){main{padding-inline:10px}.filter-row,.extra-filters,.field-grid{grid-template-columns:minmax(0,1fr)}.field-grid .wide{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media print{@page{size:A3 landscape;margin:10mm}.print-report{padding:0}.report-heading button{display:none}.report-table{overflow:visible}table{font-size:8pt}thead{display:table-header-group}tr{break-inside:avoid}th,td{white-space:normal;overflow-wrap:anywhere;padding:4px;border-bottom:1px solid #ccc}}
+ .print-section{margin:0 0 15px}.print-section h2{margin:0 0 6px}
+.print-section td{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top;border:1px solid #cad5e0}
+.print-notice{font-weight:700;color:#8a3514;margin:4px 0}
+@page{size:A4;margin:10mm}
+@page logistics-landscape{size:A4 landscape;margin:10mm}
+@media print{.print-landscape{page:logistics-landscape}.print-report{padding:0}.report-heading button{display:none}
+.print-section table{font-size:8pt}.print-section thead{display:table-header-group}
+.print-section tr{break-inside:avoid}.print-section h2{break-after:avoid}
+.print-section th,.print-section td{padding:4px;border:1px solid #cad5e0}}
 

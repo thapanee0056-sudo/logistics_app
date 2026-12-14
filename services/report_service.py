@@ -1,12 +1,7 @@
 import csv
 import io
 import json
-import os
 from datetime import datetime
-from html import escape
-from pathlib import Path
-
-import pymupdf
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
@@ -51,13 +46,16 @@ METRICS = {
 }
 
 
-def details(db, args):
+def details(db, args, job_ids=()):
     scope = args.get('scope','sales')
     if scope not in REPORTS:
         raise BadRequest('รายงานที่เลือกไม่ถูกต้อง')
     name, columns = REPORTS[scope]
-    stats = summary(db,args,group_limit=None)
-    cte, params = query(args)
+    job_ids = tuple(dict.fromkeys(job_ids))
+    if len(job_ids)>100 or any(not job_id or len(job_id)>200 for job_id in job_ids):
+        raise BadRequest('เลือกรายการเพื่อส่งออกได้สูงสุด 100 งานต่อครั้ง')
+    stats = summary(db,args,group_limit=None,job_ids=job_ids)
+    cte, params = query(args,job_ids)
     meta = [(name, ''), ('Data source', 'Demo Mode' if args.get('dataset')=='demo' else 'Real Data'),
             ('Generated', datetime.now().astimezone().isoformat(timespec='minutes')),
             ('Date range', f"{args.get('from') or 'All'} / {args.get('to') or 'All'}")]
@@ -65,6 +63,8 @@ def details(db, args):
         meta.append(('Bill return reference', params['reference']))
     filters = ('q','service','customer','carrier','status','shipment','invoice','route','driver','plate',
                'country','mode','incoterm','declaration','hs','bill','penalty','margin','archived')
+    if job_ids:
+        meta.append(('Selection',f'{len(job_ids)} requested / {stats["documents"]} matching jobs'))
     meta.append(('Filters', ', '.join(f'{key}={args[key]}' for key in (*filters, 'group') if args.get(key)) or 'All'))
     meta.extend((label, stats[key]) for key,label in METRICS[scope].items())
     if scope == 'international':
@@ -115,43 +115,6 @@ def xlsx_row(sheet, values, heading=False):
     sheet.append(cells)
 
 
-def pdf_report(name, meta, headers, records):
-    # Landscape A3 keeps the full exported column set in a printable table.
-    fonts = Path(os.environ.get('WINDIR','C:/Windows')) / 'Fonts'
-    font = fonts / 'LeelawUI.ttf'
-    archive = pymupdf.Archive(str(fonts)) if font.exists() else None
-    css = """body{color:#0f172a;font-size:8.5pt;line-height:1.17} h1{font-size:21pt} table{width:100%;border-collapse:collapse}
-    th,td{border:1px solid #e2e8f0;padding:2px;overflow-wrap:anywhere;text-align:left}
-    th{background:#eaf2ff;color:#1e3a8a}"""
-    if archive is not None:
-        css += "@font-face{font-family:report;src:url(LeelawUI.ttf)} body{font-family:report}"
-    def cells(values, tag):
-        return '<tr>' + ''.join(f'<{tag}>{escape(str(value if value is not None else "N/A"))}</{tag}>' for value in values) + '</tr>'
-
-    buffer = io.BytesIO()
-    page = pymupdf.Rect(0,0,1191,842)
-    body = pymupdf.Rect(26,22,1165,815)
-
-    def page_rect(_index, _previous):
-        return page, body, None
-
-    # Share fonts and compress all page streams in a single PDF writer.
-    writer = pymupdf.DocumentWriter(buffer, 'compress,compress-fonts,garbage=3')
-    try:
-        for start in range(0,len(meta),42):
-            html = f'<h1>{escape(name)}</h1><table>' + ''.join(cells(row,'td') for row in meta[start:start+42]) + '</table>'
-            pymupdf.Story(html, user_css=css, archive=archive).write(writer, page_rect)
-        heading = '<thead>' + cells(headers,'th') + '</thead>'
-        for start in range(0,len(records),30):
-            end = min(start + 30, len(records))
-            html = f'<h1>{escape(name)} · {start+1}–{end}</h1><table>' + heading + '<tbody>'
-            html += ''.join(cells(row,'td') for row in records[start:end]) + '</tbody></table>'
-            pymupdf.Story(html, user_css=css, archive=archive).write(writer, page_rect)
-    finally:
-        writer.close()
-    return buffer.getvalue()
-
-
 def binary_report(kind, name, meta, headers, rows):
     if kind == 'csv':
         buffer = io.StringIO(newline='')
@@ -175,7 +138,5 @@ def binary_report(kind, name, meta, headers, rows):
         book.save(buffer)
         book.close()
         return buffer.getvalue(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    if kind == 'pdf':
-        return pdf_report(name,meta,headers,rows),'application/pdf'
     raise BadRequest('ชนิดไฟล์รายงานไม่ถูกต้อง')
 

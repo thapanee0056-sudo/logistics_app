@@ -8,9 +8,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Flask, g, jsonify, render_template, request, send_file
+from werkzeug.utils import secure_filename
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, HTTPException, NotFound, ServiceUnavailable
 
 from services.database import ROOT, TEMPLATES, connection, encode, ensure_tasks, migrate
+from services.document_export import job_document, make_pdf, rendered_sections, report_document
 from services.demo_seed import DEMO_APPLICATION_ID, DEMO_PATH, canonical_name, different_database
 from services.imports import analyze, demo_marker, stage
 from services.jobs import (DATES, DOCUMENT_TYPES, FIELDS, GROUPS, NUMBERS, display_job,
@@ -296,20 +298,25 @@ def create_app(database_path=None, demo_database_path=None):
                       (job_id,'operations_confirmed',encode({'message':message,'language':language})))
         return jsonify(ok=True)
 
+    def sop_snapshot(c, job_id, service):
+        tasks = [dict(task) for task in c.execute(
+            """SELECT t.*,d.name evidence FROM sop_tasks t
+               LEFT JOIN job_documents d ON d.document_id=t.document_id AND d.job_id=t.job_id
+               WHERE t.job_id=? AND t.service=? ORDER BY t.step""",(job_id,service))]
+        if not tasks:
+            tasks = [dict(task,status='Pending',owner='',task_date='',note='',document_id=None)
+                     for task in c.execute('SELECT step,label FROM sop_templates WHERE service=? ORDER BY step',(service,))]
+        related = sum(task['status'] != 'Not Applicable' for task in tasks)
+        done = sum(task['status'] == 'Completed' for task in tasks)
+        return {'tasks':tasks,'done':done,'related':related,
+                'progress':round(100*done/related) if related else None}
+
     @app.get('/api/jobs/<path:job_id>/sop')
     def sop(job_id):
         with db() as c:
             row = job_row(c,job_id)
             service = display_job(row['data'],job_id)['service']
-            rows = [dict(task) for task in c.execute(
-                'SELECT * FROM sop_tasks WHERE job_id=? AND service=? ORDER BY step',(job_id,service))]
-            if not rows:
-                rows = [dict(task,status='Pending',owner='',task_date='',note='',document_id=None)
-                        for task in c.execute('SELECT step,label FROM sop_templates WHERE service=? ORDER BY step',(service,))]
-            related = sum(task['status'] != 'Not Applicable' for task in rows)
-            complete = sum(task['status'] == 'Completed' for task in rows)
-            return jsonify(tasks=rows,service=service,done=complete,related=related,
-                           progress=round(100*complete/related) if related else None,
+            return jsonify(**sop_snapshot(c,job_id,service),service=service,
                            archived=bool(row['archived']),documents=docs(c,job_id))
 
     @app.put('/api/jobs/<path:job_id>/sop/<int:step>')
@@ -392,16 +399,53 @@ def create_app(database_path=None, demo_database_path=None):
                 rows.append(item)
             return jsonify(rows=rows,total=total,page=page,size=25)
 
+    def present_document(document, view, file_name):
+        if view=='print':
+            return render_template('report.html',document=document,sections=rendered_sections(document))
+        if view not in ('preview','pdf'):
+            raise BadRequest('รูปแบบเอกสารไม่ถูกต้อง')
+        return send_file(io.BytesIO(make_pdf(document)),mimetype='application/pdf',
+                         as_attachment=view=='pdf',download_name=file_name+'.pdf')
+
+    @app.get('/reports/jobs/<path:job_id>/<kind>')
+    def export_job(job_id,kind):
+        with db() as c:
+            row = job_row(c,job_id)
+            job = display_job(row['data'],job_id)
+            service = job['service']
+            options = {}
+            if kind=='sop':
+                options['sop'] = sop_snapshot(c,job_id,service)
+            elif kind=='operations':
+                fields, thai, english = OPERATIONS.get(service,OPERATIONS['Unclassified'])
+                labels = {key:label for group,fields_map in GROUPS.items() if group!='item'
+                          for key,label in fields_map.items()}
+                if service in ('Import','Export'):
+                    job['cargo'] = ', '.join(item['description'] for item in (job.get('items') or [])
+                                              if isinstance(item,dict) and item.get('description'))
+                options['assignments'] = [(key,labels.get(key,label)) for key,label in fields
+                                          if key not in ('shipment','invoice')]
+                if job.get('operations_id'):
+                    options['assignments'] += [('operations_owner','ผู้รับงาน Operations'),
+                                               ('operations_status','สถานะการส่งต่อ'),('handover_date','วันที่ส่งต่อ')]
+                options['actions'] = list(zip(thai,english))
+                options['sent'] = c.execute('SELECT sent_at,message FROM job_operations WHERE job_id=?',(job_id,)).fetchone()
+            document = job_document(kind,job,g.dataset,**options)
+        return present_document(document,request.args.get('view','pdf'),kind+'-'+secure_filename(job_id))
+
     @app.get('/reports/<format>')
     def report(format):
         with db() as c:
             c.create_function('num',1,number,deterministic=True)
-            name, meta, headers, records = details(c,request.args)
-        if format == 'print':
-            return render_template('report.html',name=name,meta=meta,headers=headers,records=records)
+            name, meta, headers, records = details(c,request.args,request.args.getlist('job'))
+        filename = secure_filename(name.lower().replace(' ','-'))
+        if format in ('pdf','preview','print'):
+            scope = request.args.get('scope','sales')
+            document = report_document(scope,name,meta,headers,records,g.dataset)
+            return present_document(document,format,filename)
         content, mime = binary_report(format,name,meta,headers,records)
         return send_file(io.BytesIO(content),mimetype=mime,as_attachment=True,
-                         download_name=f'{name.lower().replace(" ","-")}.{format}')
+                         download_name=f'{filename}.{format}')
 
     return app
 
